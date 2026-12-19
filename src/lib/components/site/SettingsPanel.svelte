@@ -1,0 +1,2091 @@
+<script>
+	import { onMount, onDestroy, tick } from 'svelte';
+	import { browser } from '$app/environment';
+	import { invalidateAll, goto } from '$app/navigation';
+	import {
+		editor,
+		touch,
+		saveDraft,
+		stopEditing,
+		startEditing,
+		ensureThemeFonts,
+		resolveColorValue
+	} from '$lib/edit/editor.svelte.js';
+	import { DEFAULT_SETTINGS } from '$lib/settings-defaults.js';
+	import { toast } from '$lib/ui/toast.svelte.js';
+	import Icon from '$lib/components/ui/Icon.svelte';
+	import ParamSlider from './ParamSlider.svelte';
+	import ChoiceSlider from './ChoiceSlider.svelte';
+	import ColorField from './ColorField.svelte';
+	import FontField from './FontField.svelte';
+
+	let { site = null } = $props();
+
+	let tab = $state('themes');
+	let themeSection = $state('layout');
+	let buttonState = $state('normal');
+	let animSection = $state('elements');
+	let elementType = $state('menu');
+	let stateName = $state('normal');
+	let newDynamicName = $state('');
+
+	const currentTheme = $derived(editor.site?.theme || {});
+	const palette = $derived(Array.isArray(currentTheme.theme_colors) ? currentTheme.theme_colors : []);
+	const dynamics = $derived(Array.isArray(currentTheme.motion_dynamics) ? currentTheme.motion_dynamics : []);
+	const dynamicOptions = $derived(
+		(dynamics.length ? dynamics : [{ id: 'fluid', name: 'Fluide', duration: 650, delay: 0, stagger: 110, easing: 'fluid' }]).map(
+			(item) => [item.id, `${item.name || item.id} (${Math.round(Number(item.duration) || 0)} ms)`]
+		)
+	);
+	const pageAnim = $derived(currentTheme.page_animation || {});
+	const logoAnim = $derived(currentTheme.logo_animation || {});
+	const imageHalo = $derived(currentTheme.image_halo || {});
+	const siteSeo = $derived(editor.site?.seo || {});
+	const currentElementState = $derived(
+		currentTheme.element_states?.[elementType]?.[stateName] || {}
+	);
+
+	let themes = $state([]);
+	let themesLoading = $state(false);
+	let savingTheme = $state(false);
+	let themeName = $state('');
+
+	let pages = $state([]);
+	let pagesLoading = $state(false);
+	let creating = $state(false);
+	let slugTouched = $state(false);
+	let newPage = $state({ title: '', slug: '', addToMenu: true });
+	let navCreating = $state('');
+
+	// Drag / retractable popover
+	let sheetEl = $state(null);
+	let dragX = $state(null);
+	let dragged = false;
+	let previewTimer = null;
+	let lastPreviewSignature = null;
+
+	function updatePanelOffset() {
+		if (!browser) return;
+		const width = sheetEl?.offsetWidth || Math.min(390, window.innerWidth - 32);
+		const x = dragX !== null ? dragX : editor.settingsOpen ? 0 : width;
+		const visible = Math.max(0, Math.min(width + 32, width + 32 - x));
+		document.body.style.setProperty('--ps-panel-offset', `${Math.round(visible)}px`);
+		document.documentElement.classList.toggle('ps-panel-dragging', dragX !== null);
+	}
+
+	function previewPageEntry() {
+		if (!browser) return;
+		window.dispatchEvent(new CustomEvent('ps:preview-page-entry'));
+	}
+
+	$effect(() => {
+		if (!browser) return;
+		void [sheetEl, dragX, editor.settingsOpen];
+		updatePanelOffset();
+	});
+
+	// Aperçu en direct des paramètres d'animation d'entrée de page (et de la
+	// dynamique utilisée par la page) pendant que le panneau est ouvert.
+	$effect(() => {
+		if (!browser || !editor.site) return;
+		const theme = editor.site.theme || {};
+		const pa = theme.page_animation || {};
+		const activeDyn = (theme.motion_dynamics || []).find((item) => item.id === pa.dynamic);
+		const signature = JSON.stringify({
+			enabled: pa.enabled !== false,
+			dynamic: pa.dynamic || '',
+			header_duration: Number(pa.header_duration) || 0,
+			header_stagger: Number(pa.header_stagger) || 0,
+			background_delay: Number(pa.background_delay) || 0,
+			background_stagger: Number(pa.background_stagger) || 0,
+			dyn: activeDyn
+				? [activeDyn.duration, activeDyn.delay, activeDyn.stagger, activeDyn.easing]
+				: null
+		});
+		const open = Boolean(editor.active && editor.settingsOpen);
+		if (!open) {
+			lastPreviewSignature = signature;
+			return;
+		}
+		if (lastPreviewSignature === null) {
+			lastPreviewSignature = signature;
+			return;
+		}
+		if (signature === lastPreviewSignature) return;
+		lastPreviewSignature = signature;
+		if (previewTimer) clearTimeout(previewTimer);
+		previewTimer = setTimeout(previewPageEntry, 280);
+	});
+
+	onMount(() => {
+		loadPages();
+		loadThemes();
+		window.addEventListener('resize', updatePanelOffset);
+		updatePanelOffset();
+	});
+
+	onDestroy(() => {
+		if (previewTimer) clearTimeout(previewTimer);
+		if (browser) {
+			window.removeEventListener('resize', updatePanelOffset);
+			document.body?.style.removeProperty('--ps-panel-offset');
+			document.documentElement.classList.remove('ps-panel-dragging');
+		}
+	});
+
+	async function loadPages() {
+		pagesLoading = true;
+		try {
+			const res = await fetch('/api/edit/pages');
+			const data = await res.json().catch(() => null);
+			if (res.ok) pages = data.items || [];
+		} catch {
+			// best effort
+		} finally {
+			pagesLoading = false;
+		}
+	}
+
+	async function loadThemes() {
+		themesLoading = true;
+		try {
+			const res = await fetch('/api/edit/themes');
+			const data = await res.json().catch(() => null);
+			if (res.ok) themes = data.items || [];
+		} catch {
+			// best effort
+		} finally {
+			themesLoading = false;
+		}
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Poignée rétractable                                                */
+	/* ------------------------------------------------------------------ */
+	function startDrag(event) {
+		if (event.button !== undefined && event.button !== 0) return;
+		const width = sheetEl?.offsetWidth || 380;
+		const startOffset = editor.settingsOpen ? 0 : width;
+		const startX = event.clientX;
+		let moved = false;
+		dragged = false;
+		dragX = startOffset;
+
+		const onMove = (ev) => {
+			const delta = ev.clientX - startX;
+			if (Math.abs(delta) > 4) moved = true;
+			const next = Math.max(0, Math.min(width, startOffset + delta));
+			dragX = next;
+			if (moved) dragged = true;
+		};
+		const onUp = () => {
+			window.removeEventListener('pointermove', onMove);
+			window.removeEventListener('pointerup', onUp);
+			window.removeEventListener('pointercancel', onUp);
+			const finalX = dragX ?? startOffset;
+			dragX = null;
+			if (!moved) {
+				// simple clic : bascule ouvert / fermé
+				editor.settingsOpen = !editor.settingsOpen;
+				dragged = false;
+				return;
+			}
+			if (editor.settingsOpen) {
+				editor.settingsOpen = finalX < width * 0.4;
+			} else {
+				editor.settingsOpen = finalX < width * 0.6;
+			}
+			setTimeout(() => {
+				dragged = false;
+			}, 60);
+		};
+		window.addEventListener('pointermove', onMove);
+		window.addEventListener('pointerup', onUp);
+		window.addEventListener('pointercancel', onUp);
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Thèmes                                                             */
+	/* ------------------------------------------------------------------ */
+	async function saveCurrentTheme() {
+		const name = themeName.trim();
+		if (!name) {
+			toast('Donnez un nom au thème à enregistrer.', 'error');
+			return;
+		}
+		savingTheme = true;
+		try {
+			const res = await fetch('/api/edit/themes', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ name, theme: editor.site.theme })
+			});
+			const data = await res.json().catch(() => null);
+			if (!res.ok) throw new Error(data?.message || 'Enregistrement du thème impossible.');
+			themes = data.items || themes;
+			themeName = '';
+			toast(`Thème « ${name} » enregistré.`, 'success');
+		} catch (error) {
+			toast(error.message, 'error');
+		} finally {
+			savingTheme = false;
+		}
+	}
+
+	async function applySavedTheme(theme, name) {
+		// JSON clone : `theme` peut être un proxy $state (non clonable par structuredClone).
+		const clone = (value) => JSON.parse(JSON.stringify(value ?? {}));
+		const defaults = clone(DEFAULT_SETTINGS.theme);
+		const saved = clone(theme);
+		const merged = { ...defaults, ...saved };
+		for (const key of ['page_animation', 'logo_animation', 'image_halo']) {
+			if (saved[key] && typeof saved[key] === 'object') {
+				merged[key] = { ...defaults[key], ...saved[key] };
+			}
+		}
+		if (saved.element_states && typeof saved.element_states === 'object') {
+			const states = { ...defaults.element_states };
+			for (const type of Object.keys(states)) {
+				states[type] = {
+					normal: { ...states[type].normal, ...(saved.element_states[type]?.normal || {}) },
+					hover: { ...states[type].hover, ...(saved.element_states[type]?.hover || {}) }
+				};
+			}
+			merged.element_states = states;
+		}
+		// La palette du thème enregistré (et ses références palette:id) est conservée.
+		if (Array.isArray(saved.theme_colors) && saved.theme_colors.length) {
+			merged.theme_colors = saved.theme_colors;
+		}
+		editor.site.theme = merged;
+		touch(`Thème « ${name} » appliqué`);
+		try {
+			await ensureThemeFonts(editor.site.theme);
+		} catch (error) {
+			toast(error.message, 'error');
+		}
+		toast(`Thème « ${name} » appliqué.`, 'success');
+	}
+
+	async function deleteSavedTheme(item) {
+		if (!confirm(`Supprimer le thème « ${item.name} » ?`)) return;
+		try {
+			const res = await fetch(`/api/edit/themes/${item.id}`, { method: 'DELETE' });
+			const data = await res.json().catch(() => null);
+			if (!res.ok) throw new Error(data?.message || 'Suppression impossible.');
+			themes = themes.filter((entry) => entry.id !== item.id);
+			toast('Thème supprimé.', 'success');
+		} catch (error) {
+			toast(error.message, 'error');
+		}
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Pages                                                              */
+	/* ------------------------------------------------------------------ */
+	function slugify(value) {
+		return String(value || '')
+			.normalize('NFD')
+			.replace(/[\u0300-\u036f]/g, '')
+			.toLowerCase()
+			.replace(/[^a-z0-9]+/g, '-')
+			.replace(/^-+|-+$/g, '')
+			.slice(0, 90);
+	}
+
+	function hrefToSlug(href) {
+		const clean = String(href || '').trim();
+		if (!clean.startsWith('/') || clean === '/' || clean.startsWith('//')) return '';
+		return clean.replace(/^\/+|\/+$/g, '').split('/')[0].split('?')[0].split('#')[0];
+	}
+
+	function pageExists(slug) {
+		return pages.some((page) => page.slug === slug);
+	}
+
+	async function openPage(slug) {
+		if (editor.dirty) {
+			const ok = await saveDraft();
+			if (!ok) return;
+		}
+		const publishedSite = site || structuredClone(editor.site);
+		editor.settingsOpen = false;
+		stopEditing();
+		await invalidateAll();
+		await goto(slug === 'accueil' ? '/' : `/${slug}`);
+		await tick();
+		await startEditing(slug, publishedSite);
+	}
+
+	async function createPageAndOpen({ title, slug, addToMenu = false, existing = null }) {
+		if (creating) return;
+		const cleanTitle = String(title || '').trim();
+		const cleanSlug = slugify(slug || title);
+		if (!cleanTitle) {
+			toast('Le titre de la page est obligatoire.', 'error');
+			return;
+		}
+		if (!cleanSlug) {
+			toast('Le nom de la page est invalide.', 'error');
+			return;
+		}
+		creating = true;
+		try {
+			let page = existing || pages.find((item) => item.slug === cleanSlug);
+			if (!page) {
+				const res = await fetch('/api/edit/pages', {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ title: cleanTitle, slug: cleanSlug })
+				});
+				const data = await res.json().catch(() => null);
+				if (!res.ok) throw new Error(data?.message || 'Création de la page impossible.');
+				page = data.page;
+				pages = [...pages, page];
+				toast(`Page « ${cleanTitle} » créée.`, 'success');
+			}
+			if (addToMenu && editor.site) {
+				const href = `/${page.slug}`;
+				if (!editor.site.navigation.some((item) => item.href === href)) {
+					editor.site.navigation.push({ label: cleanTitle, href });
+					touch();
+				}
+			}
+			await openPage(page.slug);
+		} catch (error) {
+			toast(error.message, 'error');
+		} finally {
+			creating = false;
+		}
+	}
+
+	async function createFromNavItem(item) {
+		const slug = hrefToSlug(item.href);
+		if (!slug || navCreating) return;
+		navCreating = slug;
+		try {
+			await createPageAndOpen({ title: item.label || slug, slug, addToMenu: false });
+		} finally {
+			navCreating = '';
+		}
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Paramètres                                                         */
+	/* ------------------------------------------------------------------ */
+	const identityFields = [
+		['logo_line1', 'Logo — ligne 1'],
+		['logo_line2', 'Logo — ligne 2'],
+		['tagline', 'Accroche'],
+		['director_role', 'Fonction du dirigeant'],
+		['author_name', 'Nom du dirigeant / auteur'],
+		['author_href', 'Lien du dirigeant'],
+		['address_line1', 'Adresse — ligne 1'],
+		['address_line2', 'Adresse — ligne 2'],
+		['phone_label', 'Libellé téléphone'],
+		['phone', 'Téléphone affiché'],
+		['phone_href', 'Lien téléphone (tel:)'],
+		['email', 'E-mail de contact'],
+		['footer_baseline', 'Pied de page — baseline'],
+		['footer_copyright', 'Pied de page — copyright'],
+		['footer_legal_1', 'Pied de page — hébergeur'],
+		['footer_legal_2', 'Pied de page — directeur de publication'],
+		['footer_mentions_label', 'Pied de page — libellé mentions légales'],
+		['footer_mentions_href', 'Pied de page — lien mentions légales'],
+		['footer_credit_label', 'Pied de page — crédit'],
+		['footer_credit_href', 'Pied de page — lien crédit'],
+		['page_title', 'Titre interne du site']
+	];
+
+	const themeSections = [
+		['layout', 'Largeurs'],
+		['menu', 'En-tête & menu'],
+		['distribution', 'Listes & grilles'],
+		['colors', 'Couleurs'],
+		['typo', 'Typographie'],
+		['buttons', 'Boutons'],
+		['objects', 'Objets'],
+		['rolly', 'Rolly']
+	];
+
+	const JUSTIFY_OPTIONS = [
+		['auto', 'Automatique'],
+		['flex-start', 'Début'],
+		['center', 'Centré'],
+		['flex-end', 'Fin'],
+		['space-between', 'Entre'],
+		['space-around', 'Autour'],
+		['space-evenly', 'Uniforme']
+	];
+	const ALIGN_OPTIONS = [
+		['auto', 'Automatique'],
+		['flex-start', 'Début'],
+		['center', 'Centré'],
+		['flex-end', 'Fin'],
+		['stretch', 'Étiré']
+	];
+
+	const layoutFields = [
+		{
+			key: 'site_width_mode',
+			label: 'Mode de largeur du site',
+			kind: 'choice',
+			options: [
+				['full', 'Pleine largeur'],
+				['fixed', 'Largeur fixe']
+			]
+		},
+		{
+			key: 'site_fixed_width',
+			label: 'Largeur fixe du contenu',
+			kind: 'number',
+			min: 320,
+			max: 2400,
+			step: 10,
+			unit: 'px',
+			help: 'Utilisée quand le mode « Largeur fixe » est actif.',
+			showIf: (t) => t.site_width_mode === 'fixed'
+		},
+		{ key: 'site_padding_x', label: 'Marge intérieure horizontale', kind: 'number', min: 0, max: 400, step: 2, unit: 'px', help: '0 = automatique' },
+		{ key: 'site_padding_x_mobile', label: 'Marge horizontale mobile', kind: 'number', min: 0, max: 300, step: 2, unit: 'px', help: '0 = automatique (22px)' },
+		{ key: 'site_padding_top', label: 'Marge intérieure haute', kind: 'number', min: 0, max: 400, step: 2, unit: 'px', help: '0 = automatique' },
+		{ key: 'site_padding_bottom', label: 'Marge intérieure basse', kind: 'number', min: 0, max: 400, step: 2, unit: 'px', help: '0 = automatique' },
+		{ key: 'main_gap', label: 'Espace entre les blocs', kind: 'number', min: 0, max: 600, step: 5, unit: 'px', help: '0 = rangées accolées (rendu historique)' },
+		{
+			key: 'header_width_mode',
+			label: 'Largeur de l’en-tête',
+			kind: 'choice',
+			options: [
+				['full', 'Pleine largeur'],
+				['fixed', 'Largeur fixe']
+			]
+		},
+		{
+			key: 'header_fixed_width',
+			label: 'Largeur fixe de l’en-tête',
+			kind: 'number',
+			min: 180,
+			max: 2400,
+			step: 10,
+			unit: 'px',
+			showIf: (t) => t.header_width_mode === 'fixed'
+		},
+		{ key: 'header_padding_x', label: 'Marge horizontale de l’en-tête', kind: 'number', min: 0, max: 400, step: 2, unit: 'px', help: '0 = automatique' },
+		{ key: 'header_padding_y', label: 'Marge verticale de l’en-tête', kind: 'number', min: 0, max: 400, step: 2, unit: 'px', help: '0 = automatique' }
+	];
+
+	const menuFields = [
+		{
+			key: 'header_layout',
+			label: "Disposition de l'en-tête",
+			kind: 'choice',
+			options: [
+				['row', 'Horizontale (logo à gauche, menu à droite)'],
+				['grid', 'Grille (logo puis menu)'],
+				['list', 'Liste verticale']
+			],
+			help: 'Horizontale : logo à gauche, menu et langues à droite. Grille : logo sur la première rangée, menu en dessous. Liste verticale : tout est empilé.'
+		},
+		{
+			key: 'header_justify',
+			label: "Répartition / justification de l'en-tête",
+			kind: 'choice',
+			options: JUSTIFY_OPTIONS,
+			help: 'Grille et liste verticale : répartition verticale des blocs. Liste horizontale : répartition horizontale.'
+		},
+		{
+			key: 'header_align',
+			label: "Alignement transversal des blocs de l'en-tête",
+			kind: 'choice',
+			options: ALIGN_OPTIONS
+		},
+		{
+			key: 'header_text_align',
+			label: "Alignement du texte de l'en-tête",
+			kind: 'choice',
+			options: [
+				['auto', 'Automatique'],
+				['left', 'Gauche'],
+				['center', 'Centré'],
+				['right', 'Droite']
+			]
+		},
+		{ key: 'header_gap', label: "Espace entre les blocs de l'en-tête", kind: 'number', min: 0, max: 200, step: 2, unit: 'px', help: '0 = automatique' },
+		{
+			key: 'menu_layout',
+			label: 'Disposition du menu',
+			kind: 'choice',
+			options: [
+				['list', 'Liste verticale'],
+				['row', 'Liste horizontale'],
+				['grid', 'Grille']
+			]
+		},
+		{
+			key: 'menu_columns',
+			label: 'Colonnes de la grille du menu',
+			kind: 'number',
+			min: 1,
+			max: 6,
+			step: 1,
+			showIf: (t) => t.menu_layout === 'grid'
+		},
+		{
+			key: 'menu_justify',
+			label: 'Répartition / justification du menu',
+			kind: 'choice',
+			options: JUSTIFY_OPTIONS,
+			help: 'Espacement des liens sur l’axe principal (vertical en liste, horizontal en ligne/grille).'
+		},
+		{ key: 'logo_font_size', label: 'Taille du logo', kind: 'number', min: 0, max: 120, step: 1, unit: 'px', help: '0 = automatique / responsive' },
+		{ key: 'logo_weight', label: 'Graisse du logo', kind: 'number', min: 100, max: 900, step: 10 },
+		{ key: 'menu_width', label: 'Largeur du menu', kind: 'number', min: 0, max: 700, step: 5, unit: 'px', help: '0 = automatique' },
+		{ key: 'menu_gap', label: 'Espace entre les liens', kind: 'number', min: 0, max: 200, step: 1, unit: 'px', help: '0 = automatique / responsive' },
+		{ key: 'menu_font_size', label: 'Taille du texte du menu', kind: 'number', min: 0, max: 120, step: 1, unit: 'px', help: '0 = automatique / responsive' },
+		{ key: 'menu_font_weight', label: 'Graisse du menu', kind: 'number', min: 100, max: 900, step: 10 },
+		{ key: 'menu_letter_spacing', label: 'Interlettrage du menu', kind: 'number', min: -10, max: 30, step: 0.5, unit: 'px' },
+		{
+			key: 'menu_align',
+			label: 'Alignement du menu (desktop)',
+			kind: 'choice',
+			options: [
+				['left', 'Gauche'],
+				['center', 'Centré'],
+				['right', 'Droite']
+			]
+		},
+		{
+			key: 'menu_align_mobile',
+			label: 'Alignement du menu (mobile)',
+			kind: 'choice',
+			options: [
+				['left', 'Gauche'],
+				['center', 'Centré'],
+				['right', 'Droite']
+			]
+		},
+		{ key: 'menu_item_padding_x', label: 'Padding horizontal des liens', kind: 'number', min: 0, max: 100, step: 1, unit: 'px' },
+		{ key: 'menu_item_padding_y', label: 'Padding vertical des liens', kind: 'number', min: 0, max: 100, step: 1, unit: 'px' },
+		{ key: 'menu_item_radius', label: 'Arrondi des liens du menu', kind: 'number', min: 0, max: 100, step: 1, unit: 'px' }
+	];
+
+	const distributionFields = [
+		{
+			key: 'list_layout',
+			label: 'Disposition des listes à puces',
+			kind: 'choice',
+			options: [
+				['list', 'Liste verticale'],
+				['row', 'Liste horizontale'],
+				['grid', 'Grille']
+			]
+		},
+		{
+			key: 'list_columns',
+			label: 'Colonnes de la grille (listes)',
+			kind: 'number',
+			min: 1,
+			max: 6,
+			step: 1,
+			showIf: (t) => t.list_layout === 'grid'
+		},
+		{ key: 'list_justify', label: 'Répartition / justification des listes', kind: 'choice', options: JUSTIFY_OPTIONS },
+		{ key: 'list_align', label: 'Alignement transversal des listes', kind: 'choice', options: ALIGN_OPTIONS },
+		{ key: 'buttons_justify', label: 'Répartition / justification des boutons', kind: 'choice', options: JUSTIFY_OPTIONS },
+		{ key: 'buttons_align', label: 'Alignement transversal des boutons', kind: 'choice', options: ALIGN_OPTIONS },
+		{
+			key: 'gallery_layout',
+			label: 'Disposition des galeries d’images',
+			kind: 'choice',
+			options: [
+				['row', 'Bande horizontale'],
+				['grid', 'Grille'],
+				['list', 'Liste verticale']
+			]
+		},
+		{
+			key: 'gallery_columns',
+			label: 'Colonnes de la grille (galeries)',
+			kind: 'number',
+			min: 1,
+			max: 6,
+			step: 1,
+			showIf: (t) => t.gallery_layout === 'grid'
+		},
+		{ key: 'gallery_justify', label: 'Répartition / justification des galeries', kind: 'choice', options: JUSTIFY_OPTIONS },
+		{ key: 'gallery_align', label: 'Alignement transversal des galeries', kind: 'choice', options: ALIGN_OPTIONS },
+		{ key: 'gallery_gap', label: 'Espace entre les images (galeries et duos)', kind: 'number', min: 0, max: 80, step: 2, unit: 'px', help: '0 = automatique' }
+	];
+
+	const colorFields = [
+		{ key: 'text_color', label: 'Texte principal', kind: 'color', fallback: '#464646' },
+		{ key: 'background_color', label: 'Fond de page', kind: 'color', fallback: '#ffffff' },
+		{ key: 'heading_color', label: 'Titres', kind: 'color', allowAuto: true, fallback: 'text' },
+		{ key: 'paragraph_color', label: 'Paragraphes', kind: 'color', allowAuto: true, fallback: 'text' },
+		{ key: 'link_color', label: 'Liens', kind: 'color', allowAuto: true, fallback: 'text' },
+		{ key: 'link_hover_color', label: 'Liens au survol', kind: 'color', allowAuto: true, fallback: 'link' },
+		{ key: 'link_underline', label: 'Soulignement des liens', kind: 'color', fallback: '#dab787' },
+		{ key: 'header_bg', label: 'Fond de l’en-tête', kind: 'color', allowAuto: true, fallback: 'transparent' },
+		{ key: 'header_text_color', label: 'Texte de l’en-tête', kind: 'color', allowAuto: true, fallback: 'text' },
+		{ key: 'logo_hover_color', label: 'Logo au survol', kind: 'color', fallback: '#dab787' },
+		{ key: 'menu_color', label: 'Liens du menu', kind: 'color', allowAuto: true, fallback: 'link' },
+		{ key: 'menu_hover_color', label: 'Liens du menu au survol', kind: 'color', allowAuto: true, fallback: 'text' },
+		{ key: 'menu_hover_bg', label: 'Fond des liens au survol', kind: 'color', allowAuto: true, fallback: 'transparent' },
+		{ key: 'menu_item_bg', label: 'Fond des liens du menu', kind: 'color', allowAuto: true, fallback: 'transparent' },
+		{ key: 'footer_bg', label: 'Fond du pied de page', kind: 'color', allowAuto: true, fallback: 'transparent' },
+		{ key: 'footer_color', label: 'Texte du pied de page', kind: 'color', allowAuto: true, fallback: 'text' },
+		{ key: 'form_bg', label: 'Fond des formulaires', kind: 'color', allowAuto: true, fallback: 'transparent' }
+	];
+
+	const typoFields = [
+		{ key: 'font_display', label: 'Police des titres', kind: 'font', help: 'Polices du site, Google Fonts, Fontshare ou polices système — téléchargées et servies en local.' },
+		{ key: 'font_body', label: 'Police du texte', kind: 'font' },
+		{ key: 'font_menu', label: 'Police des menus', kind: 'font' },
+		{ key: 'font_accent', label: 'Police des titres de section & boutons', kind: 'font' },
+		{ key: 'body_font_size', label: 'Taille du texte général', kind: 'number', min: 0, max: 60, step: 1, unit: 'px', help: '0 = automatique / responsive' },
+		{ key: 'body_line_height', label: 'Interligne général', kind: 'number', min: 0, max: 3, step: 0.05, help: '0 = automatique (1.8)' },
+		{ key: 'body_font_weight', label: 'Graisse du texte', kind: 'number', min: 100, max: 900, step: 10 },
+		{ key: 'heading_weight', label: 'Graisse des titres', kind: 'number', min: 0, max: 900, step: 10, help: '0 = automatique' },
+		{ key: 'heading_letter_spacing', label: 'Interlettrage des titres', kind: 'number', min: -20, max: 40, step: 0.5, unit: 'px', help: '0 = automatique' },
+		{
+			key: 'heading_transform',
+			label: 'Casse des titres',
+			kind: 'choice',
+			options: [
+				['none', 'Normale'],
+				['uppercase', 'Majuscules'],
+				['lowercase', 'Minuscules'],
+				['capitalize', 'Capitales']
+			]
+		},
+		{ key: 'h1_font_size', label: 'Taille H1', kind: 'number', min: 0, max: 300, step: 1, unit: 'px', help: '0 = automatique' },
+		{ key: 'h2_font_size', label: 'Taille H2', kind: 'number', min: 0, max: 200, step: 1, unit: 'px', help: '0 = automatique' },
+		{ key: 'h3_font_size', label: 'Taille H3', kind: 'number', min: 0, max: 150, step: 1, unit: 'px', help: '0 = automatique' },
+		{ key: 'paragraph_font_size', label: 'Taille des paragraphes', kind: 'number', min: 0, max: 80, step: 1, unit: 'px', help: '0 = hérite du texte général' },
+		{ key: 'paragraph_line_height', label: 'Interligne des paragraphes', kind: 'number', min: 0, max: 3, step: 0.05, help: '0 = hérite du texte général' },
+		{ key: 'paragraph_weight', label: 'Graisse des paragraphes', kind: 'number', min: 100, max: 900, step: 10 },
+		{ key: 'footer_font_size', label: 'Taille du pied de page', kind: 'number', min: 0, max: 60, step: 1, unit: 'px', help: '0 = automatique / responsive' }
+	];
+
+	const buttonNormalFields = [
+		{ key: 'button_bg', label: 'Fond', kind: 'color', fallback: '#8dbf8c' },
+		{ key: 'button_color', label: 'Texte', kind: 'color', fallback: '#ffffff' },
+		{ key: 'button_border_color', label: 'Bordure', kind: 'color', fallback: 'button' },
+		{ key: 'button_border_width', label: 'Épaisseur de bordure', kind: 'number', min: 0, max: 12, step: 1, unit: 'px' },
+		{ key: 'button_padding_x', label: 'Padding horizontal', kind: 'number', min: 0, max: 120, step: 1, unit: 'px', help: '0 = automatique (48px)' },
+		{ key: 'button_padding_y', label: 'Padding vertical', kind: 'number', min: 0, max: 120, step: 1, unit: 'px', help: '0 = automatique (17px)' },
+		{ key: 'button_font_size', label: 'Taille du texte', kind: 'number', min: 0, max: 80, step: 1, unit: 'px', help: '0 = automatique' }
+	];
+
+	const buttonHoverFields = [
+		{ key: 'button_hover_bg', label: 'Fond au survol', kind: 'color', fallback: '#dab787' },
+		{ key: 'button_hover_color', label: 'Texte au survol', kind: 'color', fallback: '#2f446d' },
+		{ key: 'button_hover_border_color', label: 'Bordure au survol', kind: 'color', fallback: 'button' }
+	];
+
+	const buttonTransitionFields = [
+		{ key: 'button_transition', label: 'Durée de la transition', kind: 'number', min: 0, max: 1200, step: 10, unit: 'ms' },
+		{
+			key: 'button_transition_easing',
+			label: 'Courbe de transition',
+			kind: 'choice',
+			options: [
+				['ease', 'Douce'],
+				['ease-in-out', 'Fluide'],
+				['cubic-bezier(0.16, 1, 0.3, 1)', 'Expo'],
+				['cubic-bezier(0.33, 1, 0.68, 1)', 'Naturelle'],
+				['linear', 'Linéaire']
+			]
+		}
+	];
+
+	const formFields = [
+		{ key: 'image_radius', label: 'Arrondi des images', kind: 'number', min: 0, max: 300, step: 1, unit: 'px', help: '0 = aucun arrondi (rendu historique)' },
+		{ key: 'input_bg', label: 'Fond des champs', kind: 'color', fallback: '#ffffff' },
+		{ key: 'input_border_color', label: 'Bordure des champs', kind: 'color', fallback: '#dab787' },
+		{ key: 'input_text_color', label: 'Texte des champs', kind: 'color', fallback: '#8a8a8a' }
+	];
+
+	const objectFields = [
+		{ key: 'objects_opacity', label: 'Opacité des objets mosaïques de fond', kind: 'number', min: 0, max: 1, step: 0.02 },
+		{ key: 'objects_scale', label: 'Échelle des objets de fond', kind: 'number', min: 0.2, max: 2, step: 0.05 },
+		{ key: 'parallax_speed_1', label: 'Objet 1 (rosace) — vitesse parallaxe', kind: 'number', min: 0, max: 0.9, step: 0.02 },
+		{ key: 'parallax_speed_2', label: 'Objet 2 (éclat) — vitesse parallaxe', kind: 'number', min: 0, max: 0.9, step: 0.02 },
+		{ key: 'parallax_speed_3', label: 'Objet 3 (éventail) — vitesse parallaxe', kind: 'number', min: 0, max: 0.9, step: 0.02 },
+		{ key: 'parallax_speed_4', label: 'Objet 4 (mosaïque) — vitesse parallaxe', kind: 'number', min: 0, max: 0.9, step: 0.02 }
+	];
+
+	const rollyFields = [
+		{ key: 'rolly_ease', label: 'Douceur du scroll (ease)', kind: 'number', min: 0.02, max: 0.4, step: 0.01 },
+		{ key: 'rolly_mouse_multiplier', label: 'Sensibilité souris / molette', kind: 'number', min: 0.2, max: 3, step: 0.1 },
+		{ key: 'rolly_touch_multiplier', label: 'Sensibilité tactile', kind: 'number', min: 0.5, max: 4, step: 0.1 },
+		{ key: 'scrollbar_width', label: 'Largeur de la poignée de scroll', kind: 'number', min: 4, max: 40, step: 1, unit: 'px' },
+		{ key: 'scrollbar_hover_width', label: 'Largeur au survol', kind: 'number', min: 4, max: 60, step: 1, unit: 'px' },
+		{ key: 'scrollbar_color', label: 'Couleur de la poignée de scroll', kind: 'color', fallback: '#dab787' }
+	];
+
+	const CORE_PALETTE_IDS = new Set([
+		'text',
+		'background',
+		'heading',
+		'link',
+		'accent',
+		'primary',
+		'button',
+		'button-text',
+		'hover',
+		'nav',
+		'input-bg',
+		'input-border',
+		'input-text',
+		'scrollbar',
+		'muted',
+		'section-grey'
+	]);
+
+	const ANIM_ELEMENT_OPTIONS = [
+		['menu', 'Menu'],
+		['heading', 'Titres'],
+		['paragraph', 'Paragraphes'],
+		['link', 'Liens']
+	];
+	const ANIM_STATE_OPTIONS = [
+		['normal', 'Normal'],
+		['hover', 'Survol']
+	];
+	const ANIM_EASING_OPTIONS = [
+		['fluid', 'Fluide'],
+		['soft', 'Doux'],
+		['natural', 'Naturel'],
+		['linear', 'Linéaire'],
+		['stop3', 'Stop motion 3 images'],
+		['stop6', 'Stop motion 6 images'],
+		['stop12', 'Stop motion 12 images']
+	];
+	const HARMONY_OPTIONS = [
+		['analogous', 'Analogues'],
+		['complementary', 'Complémentaires'],
+		['split', 'Complémentaires divisées'],
+		['triadic', 'Triadiques'],
+		['tetradic', 'Tétradiques'],
+		['square', 'Carrées']
+	];
+	const BLEND_MODE_OPTIONS = [
+		['normal', 'Normal'],
+		['multiply', 'Produit (multiply)'],
+		['screen', 'Écran (screen)'],
+		['overlay', 'Incrustation (overlay)'],
+		['darken', 'Obscurcir (darken)'],
+		['lighten', 'Éclaircir (lighten)'],
+		['color-dodge', 'Densité couleur + (color-dodge)'],
+		['color-burn', 'Densité couleur - (color-burn)'],
+		['hard-light', 'Lumière crue (hard-light)'],
+		['soft-light', 'Lumière douce (soft-light)'],
+		['difference', 'Différence'],
+		['exclusion', 'Exclusion'],
+		['hue', 'Teinte'],
+		['saturation', 'Saturation'],
+		['color', 'Couleur'],
+		['luminosity', 'Luminosité']
+	];
+	const HALO_PRESET_DEFAULTS = {
+		chrome: {},
+		prism: { metal_color: '#c8cdd8', scatter: 0.12, tilt: 0.12, bands: 1, intensity: 1, saturation: 1, glitter: 0.4, sheen: 0.5 },
+		gold: { metal_color: '#f0c674', spectrum: 'warm', tile_size: 1.25, roundness: 0.22, ripple: 0.45, swirl: 0.8, sheen: 0.9, glitter: 0.55, scatter: 0.12, tilt: 0.12, bands: 1, intensity: 1, saturation: 1 },
+		opal: { metal_color: '#f2e9e2', spectrum: 'pearl', saturation: 0.85, tile_size: 1.7, gap: 0.05, roundness: 0.35, bevel: 0.6, swirl: 0.65, bands: 0.8, ripple: 0.35, glitter: 0.25, speed: 0.35 },
+		glacier: { metal_color: '#cfe3ff', spectrum: 'cool', tile_size: 0.75, rotation: 45, tilt: 0.2, ripple: 0.9, bands: 1.2, glitter: 0.5, scatter: 0.12, intensity: 1, saturation: 1, sheen: 0.5 },
+		shatter: { metal_color: '#c8cdd8', tile_size: 0.6, gap: 0.12, roundness: 0.25, scatter: 1, tilt: 0.3, ripple: 0, glitter: 0.6, speed: 0.7, bands: 1, intensity: 1, saturation: 1, sheen: 0.5 }
+	};
+	const HALO_PRESET_OPTIONS = [
+		['chrome', 'Chrome'],
+		['prism', 'Prism'],
+		['gold', 'Gold'],
+		['opal', 'Opal'],
+		['glacier', 'Glacier'],
+		['shatter', 'Shatter']
+	];
+
+	const statePropertyFields = [
+		{ key: 'color', label: 'Couleur', kind: 'color', allowAuto: true, fallback: 'text' },
+		{ key: 'background', label: 'Fond', kind: 'color', allowAuto: true, fallback: 'transparent' },
+		{ key: 'translate_x', label: 'Déplacement horizontal', kind: 'number', min: -200, max: 200, step: 1, unit: 'px' },
+		{ key: 'translate_y', label: 'Déplacement vertical', kind: 'number', min: -200, max: 200, step: 1, unit: 'px' },
+		{ key: 'scale', label: 'Échelle', kind: 'number', min: 0.5, max: 2, step: 0.02 },
+		{ key: 'rotate', label: 'Rotation', kind: 'number', min: -180, max: 180, step: 1, unit: '°' },
+		{ key: 'opacity', label: 'Opacité', kind: 'number', min: 0, max: 1, step: 0.05 },
+		{ key: 'letter_spacing', label: 'Interlettrage', kind: 'number', min: -10, max: 30, step: 0.5, unit: 'px', help: '0 = normal' }
+	];
+
+	const pageAnimationFields = [
+		{ key: 'enabled', label: 'Animation d’entrée activée', kind: 'choice', options: [[true, 'Oui'], [false, 'Non']] },
+		{ key: 'dynamic', label: 'Dynamique', kind: 'dynamic' },
+		{ key: 'header_duration', label: 'Durée d’apparition du header', kind: 'number', min: 100, max: 3000, step: 10, unit: 'ms' },
+		{ key: 'header_stagger', label: 'Décalage entre éléments du header', kind: 'number', min: 0, max: 800, step: 10, unit: 'ms' },
+		{ key: 'background_delay', label: 'Délai des objets de fond après le contenu', kind: 'number', min: 0, max: 2000, step: 10, unit: 'ms' },
+		{ key: 'background_stagger', label: 'Décalage entre objets de fond', kind: 'number', min: 0, max: 800, step: 10, unit: 'ms' }
+	];
+
+	const logoAnimationFields = [
+		{ key: 'hover_enabled', label: 'Animation au survol activée', kind: 'choice', options: [[true, 'Oui'], [false, 'Non']] },
+		{ key: 'dynamic', label: 'Dynamique (durée, délai, stagger, easing)', kind: 'dynamic' },
+		{ key: 'colors_per_letter', label: 'Nombre de couleurs par lettre', kind: 'number', min: 2, max: 12, step: 1 },
+		{ key: 'harmony', label: 'Mode harmonique', kind: 'choice', options: HARMONY_OPTIONS },
+		{ key: 'rotation_amplitude', label: 'Amplitude de rotation aléatoire', kind: 'number', min: 0, max: 180, step: 1, unit: '°' },
+		{ key: 'vertical_amplitude', label: 'Amplitude de déplacement vertical aléatoire', kind: 'number', min: 0, max: 80, step: 1, unit: 'px' },
+		{ key: 'base_color', label: 'Couleur de base de l’harmonie', kind: 'color', fallback: '#dab787' },
+		{ key: 'auto_enabled', label: 'Lancement automatique', kind: 'choice', options: [[true, 'Oui'], [false, 'Non']] },
+		{ key: 'auto_mode', label: 'Mode de lancement automatique', kind: 'choice', options: [['regular', 'Régulier'], ['irregular', 'Irrégulier']], showIf: (t) => Boolean(t.auto_enabled) },
+		{ key: 'auto_interval', label: 'Intervalle régulier', kind: 'number', min: 1, max: 300, step: 1, unit: 's', showIf: (t) => Boolean(t.auto_enabled) && t.auto_mode !== 'irregular' },
+		{ key: 'auto_interval_min', label: 'Intervalle minimum (irrégulier)', kind: 'number', min: 1, max: 300, step: 1, unit: 's', showIf: (t) => Boolean(t.auto_enabled) && t.auto_mode === 'irregular' },
+		{ key: 'auto_interval_max', label: 'Intervalle maximum (irrégulier)', kind: 'number', min: 1, max: 300, step: 1, unit: 's', showIf: (t) => Boolean(t.auto_enabled) && t.auto_mode === 'irregular' }
+	];
+
+	const haloFields = [
+		{ key: 'enabled', label: 'Effet Halo Mosaic au survol des images', kind: 'choice', options: [[true, 'Oui'], [false, 'Non']] },
+		{ key: 'blend_mode', label: 'Mode de fusion avec l’image', kind: 'select', options: BLEND_MODE_OPTIONS },
+		{ key: 'color', label: 'Couleur des tuiles', kind: 'color', fallback: '#14110e' },
+		{ key: 'metal_color', label: 'Couleur du métal / reflets', kind: 'color', fallback: '#e8ebf1' },
+		{ key: 'spectrum', label: 'Spectre lumineux', kind: 'choice', options: [['full', 'Complet'], ['warm', 'Chaud'], ['cool', 'Froid'], ['pearl', 'Perle']] },
+		{ key: 'filter', label: 'Filtre', kind: 'choice', options: [['none', 'Aucun'], ['ascii', 'ASCII'], ['dither', 'Dither']] },
+		{ key: 'filter_size', label: 'Taille du filtre', kind: 'number', min: 0.5, max: 4, step: 0.05 },
+		{ key: 'tile_size', label: 'Taille des tuiles', kind: 'number', min: 0.2, max: 6, step: 0.05 },
+		{ key: 'gap', label: 'Épaisseur des joints', kind: 'number', min: 0, max: 0.6, step: 0.01 },
+		{ key: 'roundness', label: 'Arrondi des tuiles', kind: 'number', min: 0, max: 1, step: 0.01 },
+		{ key: 'bevel', label: 'Biseau des tuiles', kind: 'number', min: 0, max: 1, step: 0.01 },
+		{ key: 'rotation', label: 'Rotation de la grille', kind: 'number', min: -180, max: 180, step: 1, unit: '°' },
+		{ key: 'scatter', label: 'Dispersion par tuile', kind: 'number', min: 0, max: 1, step: 0.01 },
+		{ key: 'tilt', label: 'Inclinaison des tuiles', kind: 'number', min: 0, max: 2, step: 0.01 },
+		{ key: 'swirl', label: 'Tourbillon des couleurs', kind: 'number', min: 0, max: 5, step: 0.05 },
+		{ key: 'ripple', label: 'Ondulations', kind: 'number', min: 0, max: 3, step: 0.05 },
+		{ key: 'bands', label: 'Bandes de couleur', kind: 'number', min: 0.3, max: 3, step: 0.05 },
+		{ key: 'softness', label: 'Douceur de la lumière', kind: 'number', min: 0, max: 1, step: 0.01 },
+		{ key: 'intensity', label: 'Intensité des couleurs', kind: 'number', min: 0, max: 4, step: 0.05 },
+		{ key: 'saturation', label: 'Saturation', kind: 'number', min: 0, max: 1.5, step: 0.01 },
+		{ key: 'glitter', label: 'Scintillement (glitter)', kind: 'number', min: 0, max: 1, step: 0.01 },
+		{ key: 'sheen', label: 'Reflet (sheen)', kind: 'number', min: 0, max: 2, step: 0.05 },
+		{ key: 'grain', label: 'Grain', kind: 'number', min: 0, max: 1, step: 0.01 },
+		{ key: 'speed', label: 'Vitesse', kind: 'number', min: 0, max: 5, step: 0.05 },
+		{ key: 'variation', label: 'Variation du motif', kind: 'number', min: 0, max: 1000, step: 1 },
+		{ key: 'fade', label: 'Fondu des bords', kind: 'number', min: 0, max: 1, step: 0.01 },
+		{ key: 'opacity', label: 'Opacité de l’effet', kind: 'number', min: 0, max: 1, step: 0.01 },
+		{ key: 'fade_duration', label: 'Durée du fondu au survol', kind: 'number', min: 0, max: 3000, step: 10, unit: 'ms' },
+		{ key: 'dpr', label: 'Résolution maximale (DPR)', kind: 'number', min: 0.5, max: 2, step: 0.1 },
+		{ key: 'intro', label: 'Animation d’introduction des tuiles', kind: 'choice', options: [[true, 'Oui'], [false, 'Non']] },
+		{ key: 'mouse_interaction', label: 'Interaction souris', kind: 'choice', options: [[true, 'Oui'], [false, 'Non']] },
+		{ key: 'mouse_strength', label: 'Force de l’interaction souris', kind: 'number', min: 0, max: 3, step: 0.05 },
+		{ key: 'mouse_radius', label: 'Rayon de l’interaction souris', kind: 'number', min: 0.05, max: 1, step: 0.01 },
+		{ key: 'flip_on_click', label: 'Vague de retournement au clic', kind: 'choice', options: [[true, 'Oui'], [false, 'Non']] },
+		{ key: 'light_mode', label: 'Mode clair', kind: 'choice', options: [[true, 'Oui'], [false, 'Non']] },
+		{ key: 'paused', label: 'Effet en pause', kind: 'choice', options: [[true, 'Oui'], [false, 'Non']] }
+	];
+
+	const seoFields = [
+		{ key: 'site_name', label: 'Nom du site', kind: 'text' },
+		{ key: 'default_title', label: 'Titre par défaut (accueil)', kind: 'text' },
+		{ key: 'title_template', label: 'Modèle de titre (%s = titre de la page)', kind: 'text' },
+		{ key: 'description', label: 'Description meta par défaut', kind: 'textarea' },
+		{ key: 'keywords', label: 'Mots-clés', kind: 'textarea' },
+		{ key: 'canonical_base', label: 'URL canonique de base', kind: 'text' },
+		{ key: 'og_image', label: 'Image de partage (URL ou /images/…)', kind: 'text' },
+		{ key: 'twitter_handle', label: 'Compte Twitter / X (optionnel)', kind: 'text' },
+		{ key: 'robots_index', label: 'Indexation par les moteurs de recherche', kind: 'choice', options: [[true, 'Autorisée'], [false, 'Bloquée']] },
+		{ key: 'google_verification', label: 'Code Google Search Console', kind: 'text' },
+		{ key: 'bing_verification', label: 'Code Bing Webmaster Tools', kind: 'text' },
+		{ key: 'gtm_id', label: 'ID Google Tag Manager', kind: 'text' },
+		{ key: 'theme_color', label: 'Couleur du navigateur (theme-color)', kind: 'color', fallback: '#2f446d' },
+		{
+			key: 'business_type',
+			label: 'Type d’établissement (données structurées)',
+			kind: 'choice',
+			options: [
+				['ProfessionalService', 'Professionnel (conseil)'],
+				['LocalBusiness', 'Établissement local'],
+				['Organization', 'Organisation'],
+				['FinancialService', 'Services financiers'],
+				['LegalService', 'Services juridiques']
+			]
+		},
+		{ key: 'price_range', label: 'Fourchette de prix', kind: 'text' },
+		{ key: 'street_address', label: 'Adresse', kind: 'text' },
+		{ key: 'postal_code', label: 'Code postal', kind: 'text' },
+		{ key: 'city', label: 'Ville', kind: 'text' },
+		{ key: 'region', label: 'Région', kind: 'text' },
+		{ key: 'country', label: 'Pays (code ISO)', kind: 'text' },
+		{ key: 'opening_hours', label: 'Horaires (schema.org, ex. Mo-Fr 09:00-18:00)', kind: 'text' },
+		{ key: 'same_as', label: 'Profils sameAs (une URL par ligne)', kind: 'textarea' },
+		{
+			key: 'locale',
+			label: 'Locale',
+			kind: 'choice',
+			options: [
+				['fr_FR', 'Français (France)'],
+				['en_US', 'English (US)'],
+				['en_GB', 'English (UK)'],
+				['es_ES', 'Español (España)'],
+				['ru_RU', 'Русский'],
+				['fr_BE', 'Français (Belgique)']
+			]
+		},
+		{ key: 'author', label: 'Fondateur / auteur', kind: 'text' }
+	];
+
+	function addThemeColor() {
+		const theme = editor.site.theme;
+		if (!Array.isArray(theme.theme_colors)) theme.theme_colors = [];
+		const used = new Set(theme.theme_colors.map((item) => item.id));
+		let index = 1;
+		while (used.has(`perso-${index}`)) index += 1;
+		theme.theme_colors.push({ id: `perso-${index}`, name: `Couleur ${index}`, value: '#64748b' });
+		touch();
+	}
+
+	function replacePaletteRefs(value, ref, replacement) {
+		if (typeof value === 'string') return value === ref ? replacement : value;
+		if (Array.isArray(value)) return value.map((item) => replacePaletteRefs(item, ref, replacement));
+		if (value && typeof value === 'object') {
+			for (const key of Object.keys(value)) {
+				value[key] = replacePaletteRefs(value[key], ref, replacement);
+			}
+		}
+		return value;
+	}
+
+	function removeThemeColor(index) {
+		const theme = editor.site.theme;
+		const colors = theme.theme_colors || [];
+		const [removed] = colors.splice(index, 1);
+		if (!removed) return;
+		replacePaletteRefs(theme, `palette:${removed.id}`, removed.value || '');
+		touch();
+	}
+
+	function addDynamic() {
+		const theme = editor.site.theme;
+		if (!Array.isArray(theme.motion_dynamics)) theme.motion_dynamics = [];
+		const id = `dyn-${Date.now().toString(36)}`;
+		theme.motion_dynamics.push({
+			id,
+			name: newDynamicName.trim() || `Dynamique ${theme.motion_dynamics.length + 1}`,
+			duration: 650,
+			delay: 0,
+			stagger: 110,
+			easing: 'fluid'
+		});
+		newDynamicName = '';
+		touch();
+	}
+
+	function removeDynamic(index) {
+		const list = editor.site.theme.motion_dynamics || [];
+		if (list.length <= 1) {
+			toast('Au moins une dynamique est nécessaire.', 'error');
+			return;
+		}
+		const [removed] = list.splice(index, 1);
+		const fallback = list[0]?.id || 'fluid';
+		// Réaffecte les éléments qui utilisaient la dynamique supprimée.
+		const replaceDynamic = (obj) => {
+			if (!obj || typeof obj !== 'object') return;
+			if (obj.dynamic === removed.id) obj.dynamic = fallback;
+		};
+		replaceDynamic(editor.site.theme.page_animation);
+		replaceDynamic(editor.site.theme.logo_animation);
+		for (const type of Object.values(editor.site.theme.element_states || {})) {
+			replaceDynamic(type?.normal);
+		}
+		touch();
+	}
+
+	function applyHaloPreset(presetId) {
+		if (!editor.site.theme.image_halo) editor.site.theme.image_halo = {};
+		const halo = editor.site.theme.image_halo;
+		halo.preset = presetId;
+		const defaults = {
+			tile_size: 1,
+			gap: 0.08,
+			roundness: 0.15,
+			bevel: 0.35,
+			rotation: 0,
+			scatter: 0.3,
+			tilt: 0.35,
+			swirl: 1,
+			ripple: 0.6,
+			bands: 1.3,
+			softness: 0.5,
+			intensity: 1.25,
+			saturation: 0.1,
+			glitter: 0.85,
+			sheen: 0.8,
+			speed: 0.5,
+			spectrum: 'full',
+			metal_color: resolveColorValue(editor.site.theme, 'palette:halo-metal', '#e8ebf1')
+		};
+		Object.assign(halo, defaults, HALO_PRESET_DEFAULTS[presetId] || {});
+		touch();
+	}
+
+	function setField(group, key, value) {
+		if (!editor.site) return;
+		editor.site[group][key] = value;
+		touch();
+	}
+
+	function setTheme(key, value) {
+		if (!editor.site) return;
+		editor.site.theme[key] = value;
+		touch();
+	}
+
+	function setThemeSection(section, key, value) {
+		if (!editor.site) return;
+		const theme = editor.site.theme;
+		if (!theme[section] || typeof theme[section] !== 'object') theme[section] = {};
+		theme[section][key] = value;
+		touch();
+	}
+
+	function ensureElementState() {
+		const theme = editor.site.theme;
+		if (!theme.element_states || typeof theme.element_states !== 'object') {
+			theme.element_states = {};
+		}
+		if (!theme.element_states[elementType]) {
+			theme.element_states[elementType] = {
+				normal: { animation_enabled: true, dynamic: 'fluid', color: '', background: '', translate_x: 0, translate_y: 0, scale: 1, rotate: 0, opacity: 1, letter_spacing: 0 },
+				hover: { color: '', background: '', translate_x: 0, translate_y: 0, scale: 1, rotate: 0, opacity: 1, letter_spacing: 0 }
+			};
+		}
+		if (!theme.element_states[elementType][stateName]) {
+			theme.element_states[elementType][stateName] =
+				stateName === 'normal'
+					? { animation_enabled: true, dynamic: dynamics[0]?.id || 'fluid', color: '', background: '', translate_x: 0, translate_y: 0, scale: 1, rotate: 0, opacity: 1, letter_spacing: 0 }
+					: { color: '', background: '', translate_x: 0, translate_y: 0, scale: 1, rotate: 0, opacity: 1, letter_spacing: 0 };
+		}
+		return theme.element_states[elementType][stateName];
+	}
+
+	function setElementState(key, value) {
+		if (!editor.site) return;
+		const state = ensureElementState();
+		state[key] = value;
+		touch();
+	}
+
+	function setPageSeo(key, value) {
+		if (!editor.site || !editor.page?.doc) return;
+		if (!editor.page.doc.seo || typeof editor.page.doc.seo !== 'object') editor.page.doc.seo = {};
+		editor.page.doc.seo[key] = value;
+		touch();
+	}
+
+	function updatePaletteColor(index, key, value) {
+		const colors = editor.site?.theme?.theme_colors;
+		if (!Array.isArray(colors) || !colors[index]) return;
+		colors[index][key] = value;
+		touch();
+	}
+
+	function resolveFallback(field) {
+		const t = editor.site?.theme || {};
+		const code = field.fallback;
+		if (code === 'text') return resolveColorValue(t, t.text_color, '#464646') || '#464646';
+		if (code === 'link') {
+			return resolveColorValue(t, t.link_color || t.text_color, '#2f446d') || '#2f446d';
+		}
+		if (code === 'button') return resolveColorValue(t, t.button_bg, '#8dbf8c') || '#8dbf8c';
+		return resolveColorValue(t, code, code) || '#464646';
+	}
+
+	function resolveStateFallback(field, type, mode) {
+		const t = editor.site?.theme || {};
+		if (field.key === 'background') return resolveColorValue(t, t.background_color, '#ffffff') || '#ffffff';
+		const sources = {
+			menu: mode === 'hover' ? [t.menu_hover_color, t.menu_color, t.link_color, t.text_color] : [t.menu_color, t.link_color, t.text_color],
+			heading: [t.heading_color, t.text_color],
+			paragraph: [t.paragraph_color, t.text_color],
+			link: mode === 'hover' ? [t.link_hover_color, t.link_color, t.text_color] : [t.link_color, t.text_color],
+			button: mode === 'hover' ? [t.button_hover_color, t.button_color] : [t.button_color, t.text_color]
+		};
+		const list = sources[type] || [t.text_color];
+		for (const item of list) {
+			const resolved = resolveColorValue(t, item, '');
+			if (resolved) return resolved;
+		}
+		return '#464646';
+	}
+
+	function addNavItem() {
+		editor.site.navigation.push({ label: 'Nouvelle page', href: '/nouvelle-page' });
+		touch();
+	}
+
+	function removeNavItem(index) {
+		editor.site.navigation.splice(index, 1);
+		touch();
+	}
+
+	function moveNavItem(index, direction) {
+		const target = index + direction;
+		if (target < 0 || target >= editor.site.navigation.length) return;
+		const [item] = editor.site.navigation.splice(index, 1);
+		editor.site.navigation.splice(target, 0, item);
+		touch();
+	}
+
+	function onTitleInput(value) {
+		newPage.title = value;
+		if (!slugTouched) newPage.slug = slugify(value);
+	}
+</script>
+
+{#snippet renderFields(fields)}
+	{#each fields.filter((f) => !f.showIf || f.showIf(editor.site.theme || {})) as field (field.key)}
+		{#if field.kind === 'number'}
+			<ParamSlider
+				label={field.label}
+				value={Number(editor.site.theme?.[field.key] ?? 0)}
+				min={field.min}
+				max={field.max}
+				step={field.step}
+				unit={field.unit || ''}
+				help={field.help || ''}
+				oninput={(value) => setTheme(field.key, value)}
+			/>
+		{:else if field.kind === 'choice'}
+			<ChoiceSlider
+				label={field.label}
+				value={editor.site.theme?.[field.key] ?? field.options?.[0]?.[0] ?? ''}
+				options={field.options || []}
+				help={field.help || ''}
+				oninput={(value) => setTheme(field.key, value)}
+			/>
+		{:else if field.kind === 'color'}
+			<ColorField
+				label={field.label}
+				value={editor.site.theme?.[field.key] ?? ''}
+				allowAuto={Boolean(field.allowAuto)}
+				fallback={resolveFallback(field)}
+				help={field.help || ''}
+				palette={palette}
+				oninput={(value) => setTheme(field.key, value)}
+			/>
+		{:else if field.kind === 'font'}
+			<FontField role={field.key} label={field.label} help={field.help || ''} />
+		{:else if field.kind === 'dynamic'}
+			<ChoiceSlider
+				label={field.label}
+				value={editor.site.theme?.[field.key] ?? dynamics[0]?.id ?? 'fluid'}
+				options={dynamicOptions}
+				help={field.help || ''}
+				compact
+				oninput={(value) => setTheme(field.key, value)}
+			/>
+		{/if}
+	{/each}
+{/snippet}
+
+{#snippet renderSectionFields(section, object, fields)}
+	{#each fields.filter((f) => !f.showIf || f.showIf(object || {})) as field (field.key)}
+		{#if field.kind === 'number'}
+			<ParamSlider
+				label={field.label}
+				value={Number(object?.[field.key] ?? 0)}
+				min={field.min}
+				max={field.max}
+				step={field.step}
+				unit={field.unit || ''}
+				help={field.help || ''}
+				oninput={(value) => setThemeSection(section, field.key, value)}
+			/>
+		{:else if field.kind === 'choice'}
+			<ChoiceSlider
+				label={field.label}
+				value={object?.[field.key] ?? field.options?.[0]?.[0] ?? ''}
+				options={field.options || []}
+				help={field.help || ''}
+				oninput={(value) => setThemeSection(section, field.key, value)}
+			/>
+		{:else if field.kind === 'color'}
+			<ColorField
+				label={field.label}
+				value={object?.[field.key] ?? ''}
+				allowAuto={Boolean(field.allowAuto)}
+				fallback={resolveFallback(field)}
+				help={field.help || ''}
+				palette={palette}
+				oninput={(value) => setThemeSection(section, field.key, value)}
+			/>
+		{:else if field.kind === 'dynamic'}
+			<ChoiceSlider
+				label={field.label}
+				value={object?.[field.key] ?? dynamics[0]?.id ?? 'fluid'}
+				options={dynamicOptions}
+				help={field.help || ''}
+				compact
+				oninput={(value) => setThemeSection(section, field.key, value)}
+			/>
+		{:else if field.kind === 'select'}
+			<label class="ps-param ps-select-param">
+				<span class="ps-param-label">{field.label}</span>
+				<select
+					class="ps-input ps-select"
+					value={object?.[field.key] ?? field.options?.[0]?.[0] ?? ''}
+					onchange={(event) => setThemeSection(section, field.key, event.currentTarget.value)}
+				>
+					{#each field.options || [] as [value, label] (value)}
+						<option {value}>{label}</option>
+					{/each}
+				</select>
+				{#if field.help}<p class="ps-param-help">{field.help}</p>{/if}
+			</label>
+		{/if}
+	{/each}
+{/snippet}
+
+{#if editor.site}
+	<div
+		class="ps-settings-root"
+		class:is-open={editor.settingsOpen}
+		class:is-dragging={dragX !== null}
+		data-mosa-chrome
+	>
+		<aside
+			class="ps-settings-sheet"
+			bind:this={sheetEl}
+			style={dragX !== null ? `transform:translateX(${dragX}px)` : ''}
+			aria-label="Paramètres du site"
+		>
+			<button
+				type="button"
+				class="ps-settings-handle"
+				aria-expanded={editor.settingsOpen}
+				aria-label="Paramètres du site — glisser pour ouvrir ou fermer"
+				onpointerdown={startDrag}
+				onclick={(event) => {
+					if (dragged) {
+						event.preventDefault();
+						event.stopPropagation();
+					}
+				}}
+			>
+				<span class="ps-handle-chevron" aria-hidden="true">{editor.settingsOpen ? '›' : '‹'}</span>
+				<span class="ps-handle-label">Paramètres du site</span>
+				<span class="ps-handle-dots" aria-hidden="true">
+					<span></span><span></span><span></span><span></span><span></span><span></span>
+				</span>
+			</button>
+
+			<header class="ps-settings-header">
+				<div>
+					<p class="ps-settings-eyebrow">Édition du site</p>
+					<h2 class="ps-settings-title">Réglages</h2>
+				</div>
+				<button
+					type="button"
+					class="ps-settings-close"
+					aria-label="Fermer les réglages"
+					onclick={() => (editor.settingsOpen = false)}
+				>
+					<Icon name="x" size={17} />
+				</button>
+			</header>
+
+			<nav class="ps-settings-tabs">
+				{#each [['themes', 'Thèmes'], ['identity', 'Identité'], ['navigation', 'Navigation'], ['pages', 'Pages'], ['theme', 'Thème & mise en page'], ['animations', 'Animations'], ['seo', 'SEO'], ['reservation', 'Réservation']] as [id, label]}
+					<button
+						type="button"
+						class="ps-settings-tab"
+						class:active={tab === id}
+						onclick={() => (tab = id)}
+					>
+						{label}
+					</button>
+				{/each}
+			</nav>
+
+			<div class="ps-settings-content">
+				{#if tab === 'themes'}
+					<div class="ps-theme-save">
+						<p class="ps-settings-note">
+							Enregistrez tous les réglages actuels (largeurs, couleurs, typographies, boutons, objets,
+							Rolly…) comme thème réutilisable.
+						</p>
+						<div class="ps-theme-save-row">
+							<input
+								class="ps-input"
+								type="text"
+								placeholder="Nom du thème (ex. Automne 2026)"
+								bind:value={themeName}
+								onkeydown={(event) => {
+									if (event.key === 'Enter') saveCurrentTheme();
+								}}
+							/>
+							<button
+								type="button"
+								class="ps-btn ps-btn-dark"
+								disabled={savingTheme || !themeName.trim()}
+								onclick={saveCurrentTheme}
+							>
+								{savingTheme ? 'Enregistrement…' : 'Enregistrer le thème actuel'}
+							</button>
+						</div>
+					</div>
+
+					<div class="ps-theme-list">
+						<div class="ps-theme-row">
+							<div class="ps-theme-info">
+								<p class="ps-theme-name">Thème par défaut</p>
+								<p class="ps-theme-meta">Réglages d’origine du site</p>
+							</div>
+							<div class="ps-theme-actions">
+								<button
+									type="button"
+									class="ps-btn"
+									onclick={() => applySavedTheme(DEFAULT_SETTINGS.theme, 'Thème par défaut')}
+								>
+									Appliquer
+								</button>
+							</div>
+						</div>
+
+						{#if themesLoading}
+							<p class="ps-settings-note">Chargement des thèmes…</p>
+						{:else if themes.length === 0}
+							<p class="ps-settings-note">Aucun thème enregistré pour le moment.</p>
+						{:else}
+							{#each themes as item (item.id)}
+								<div class="ps-theme-row">
+									<div class="ps-theme-swatches" aria-hidden="true">
+										<span
+											style={`background:${resolveColorValue(item.value || {}, item.value?.background_color, '#ffffff')}`}
+										></span>
+										<span
+											style={`background:${resolveColorValue(item.value || {}, item.value?.text_color, '#000000')}`}
+										></span>
+										<span
+											style={`background:${resolveColorValue(item.value || {}, item.value?.button_bg, '#32373c')}`}
+										></span>
+										<span
+											style={`background:${resolveColorValue(item.value || {}, item.value?.button_hover_bg, '#ffa500')}`}
+										></span>
+									</div>
+									<div class="ps-theme-info">
+										<p class="ps-theme-name">{item.name}</p>
+										<p class="ps-theme-meta">
+											{item.updated ? new Date(item.updated.replace(' ', 'T')).toLocaleDateString('fr-FR') : ''}
+										</p>
+									</div>
+									<div class="ps-theme-actions">
+										<button
+											type="button"
+											class="ps-btn ps-btn-dark"
+											onclick={() => applySavedTheme(item.value, item.name)}
+										>
+											Appliquer
+										</button>
+										<button
+											type="button"
+											class="ps-btn ps-btn-danger"
+											onclick={() => deleteSavedTheme(item)}
+										>
+											Supprimer
+										</button>
+									</div>
+								</div>
+							{/each}
+						{/if}
+					</div>
+				{:else if tab === 'identity'}
+					<div class="ps-form-grid">
+						{#each identityFields as [key, label]}
+							<label class="ps-form-field {key.startsWith('footer_') ? 'ps-form-field-wide' : ''}">
+								<span class="ps-form-label">{label}</span>
+								<input
+									class="ps-input"
+									type="text"
+									value={editor.site.identity?.[key] ?? ''}
+									oninput={(event) => setField('identity', key, event.currentTarget.value)}
+								/>
+							</label>
+						{/each}
+					</div>
+				{:else if tab === 'navigation'}
+					<div class="ps-section-stack">
+						<p class="ps-settings-note">
+							Ajoutez un lien interne (ex. <code>/nouvelle-page</code>) puis créez la page correspondante.
+						</p>
+						{#each editor.site.navigation || [] as item, index}
+							{@const slug = hrefToSlug(item.href)}
+							{@const exists = slug && pageExists(slug)}
+							<div class="ps-nav-item">
+								<div class="ps-nav-row">
+									<input
+										class="ps-input"
+										type="text"
+										placeholder="Libellé"
+										value={item.label}
+										oninput={(event) => {
+											item.label = event.currentTarget.value;
+											touch();
+										}}
+									/>
+									<input
+										class="ps-input"
+										type="text"
+										placeholder="/contact"
+										value={item.href}
+										oninput={(event) => {
+											item.href = event.currentTarget.value;
+											touch();
+										}}
+									/>
+									<div class="ps-row-actions">
+										<button
+											type="button"
+											class="ps-btn ps-btn-icon"
+											disabled={index === 0}
+											aria-label="Monter"
+											onclick={() => moveNavItem(index, -1)}>↑</button
+										>
+										<button
+											type="button"
+											class="ps-btn ps-btn-icon"
+											disabled={index === editor.site.navigation.length - 1}
+											aria-label="Descendre"
+											onclick={() => moveNavItem(index, 1)}>↓</button
+										>
+										<button
+											type="button"
+											class="ps-btn ps-btn-danger ps-btn-icon"
+											aria-label="Supprimer"
+											onclick={() => removeNavItem(index)}>×</button
+										>
+									</div>
+								</div>
+								{#if slug}
+									<div class="ps-nav-page-state">
+										{#if exists}
+											<span class="ps-badge ps-badge-ok">Page existante : /{slug}</span>
+											<button type="button" class="ps-btn" onclick={() => openPage(slug)}>
+												Ouvrir / éditer
+											</button>
+										{:else}
+											<span class="ps-badge ps-badge-warn">Aucune page pour /{slug}</span>
+											<button
+												type="button"
+												class="ps-btn ps-btn-primary"
+												disabled={creating || Boolean(navCreating)}
+												onclick={() => createFromNavItem(item)}
+											>
+												{navCreating === slug ? 'Création…' : 'Créer la page'}
+											</button>
+										{/if}
+									</div>
+								{/if}
+							</div>
+						{/each}
+						<button type="button" class="ps-btn ps-btn-primary" onclick={addNavItem}>
+							+ Ajouter un lien
+						</button>
+					</div>
+				{:else if tab === 'pages'}
+					<div class="ps-section-stack">
+						<div class="ps-panel-section">
+							<h3 class="ps-panel-title">Créer une nouvelle page</h3>
+							<div class="ps-form-grid">
+								<label class="ps-form-field">
+									<span class="ps-form-label">Titre de la page *</span>
+									<input
+										class="ps-input"
+										type="text"
+										placeholder="Ex : Nos partenaires"
+										value={newPage.title}
+										oninput={(event) => onTitleInput(event.currentTarget.value)}
+									/>
+								</label>
+								<label class="ps-form-field">
+									<span class="ps-form-label">Adresse (slug)</span>
+									<div class="ps-slug-row">
+										<span class="ps-slug-prefix">/</span>
+										<input
+											class="ps-input"
+											type="text"
+											placeholder="nos-partenaires"
+											value={newPage.slug}
+											oninput={(event) => {
+												slugTouched = true;
+												newPage.slug = event.currentTarget.value;
+											}}
+										/>
+									</div>
+								</label>
+							</div>
+							<label class="ps-check-row">
+								<input type="checkbox" bind:checked={newPage.addToMenu} />
+								<span>Ajouter automatiquement un lien dans le menu</span>
+							</label>
+							<button
+								type="button"
+								class="ps-btn ps-btn-primary"
+								disabled={creating || !newPage.title.trim()}
+								onclick={() => createPageAndOpen({ ...newPage, addToMenu: newPage.addToMenu })}
+							>
+								{creating ? 'Création…' : 'Créer la page et l’ouvrir'}
+							</button>
+						</div>
+
+						<div class="ps-panel-section">
+							<h3 class="ps-panel-title">Pages du site</h3>
+							{#if pagesLoading}
+								<p class="ps-settings-note">Chargement…</p>
+							{:else}
+								<div class="ps-page-list">
+									{#each pages as page (page.id || page.slug)}
+										<div class="ps-page-row">
+											<div>
+												<p class="ps-theme-name">{page.title}</p>
+												<p class="ps-theme-meta">/{page.slug}</p>
+											</div>
+											<button
+												type="button"
+												class="ps-btn ps-btn-dark"
+												onclick={() => openPage(page.slug)}
+											>
+												Ouvrir / éditer
+											</button>
+										</div>
+									{/each}
+								</div>
+							{/if}
+						</div>
+
+						{#if editor.page?.doc}
+							<div class="ps-panel-section">
+								<h3 class="ps-panel-title">SEO de la page « {editor.page.doc.title} »</h3>
+								<p class="ps-settings-note">
+									Champs optionnels : s'ils sont vides, le titre, la description et l'image définis dans l'onglet
+									SEO du site sont utilisés.
+								</p>
+								<label class="ps-form-field ps-form-field-wide">
+									<span class="ps-form-label">Titre SEO de la page</span>
+									<input
+										class="ps-input"
+										type="text"
+										placeholder="Ex : Notre offre en gestion de patrimoine"
+										value={editor.page.doc.seo?.title ?? ''}
+										oninput={(event) => setPageSeo('title', event.currentTarget.value)}
+									/>
+								</label>
+								<label class="ps-form-field ps-form-field-wide">
+									<span class="ps-form-label">Description meta de la page</span>
+									<textarea
+										class="ps-input ps-textarea"
+										rows="3"
+										placeholder="Résumé affiché dans les résultats de recherche (160 caractères conseillés)"
+										value={editor.page.doc.seo?.description ?? ''}
+										oninput={(event) => setPageSeo('description', event.currentTarget.value)}
+									></textarea>
+								</label>
+								<label class="ps-form-field ps-form-field-wide">
+									<span class="ps-form-label">Image de partage de la page (URL ou /images/…)</span>
+									<input
+										class="ps-input"
+										type="text"
+										placeholder="/images/hero-accueil.jpg"
+										value={editor.page.doc.seo?.og_image ?? ''}
+										oninput={(event) => setPageSeo('og_image', event.currentTarget.value)}
+									/>
+								</label>
+								<ChoiceSlider
+									label="Indexation de cette page"
+									value={editor.page.doc.seo?.robots || 'index'}
+									options={[
+										['index', 'Indexer'],
+										['noindex', 'Ne pas indexer']
+									]}
+									oninput={(value) => setPageSeo('robots', value)}
+								/>
+							</div>
+						{/if}
+					</div>
+				{:else if tab === 'theme'}
+					<div class="ps-settings-subtabs">
+						{#each themeSections as [id, label]}
+							<button
+								type="button"
+								class="ps-settings-subtab"
+								class:active={themeSection === id}
+								onclick={() => (themeSection = id)}
+							>
+								{label}
+							</button>
+						{/each}
+					</div>
+
+					{#if themeSection === 'layout'}
+						{@render renderFields(layoutFields)}
+					{:else if themeSection === 'menu'}
+						{@render renderFields(menuFields)}
+					{:else if themeSection === 'distribution'}
+						<p class="ps-settings-note">
+							Choisissez la disposition (liste verticale, liste horizontale ou grille) et la répartition
+							des éléments pour l’en-tête, le menu, les listes à puces et les galeries d’images. Les
+							valeurs « Automatique » conservent le comportement responsive d’origine.
+						</p>
+						{@render renderFields(distributionFields)}
+					{:else if themeSection === 'colors'}
+						<div class="ps-palette-editor">
+							<div class="ps-palette-editor-head">
+								<div>
+									<h3 class="ps-panel-title">Palette du thème</h3>
+									<p class="ps-settings-note">
+										Toutes les couleurs du site peuvent pointer vers une couleur de cette palette
+										(<code>palette:id</code>) ou utiliser une couleur personnalisée. Modifier une couleur
+										de la palette met à jour tous les réglages qui l'utilisent.
+									</p>
+								</div>
+								<button type="button" class="ps-btn ps-btn-primary ps-btn-small" onclick={addThemeColor}>
+									+ Ajouter
+								</button>
+							</div>
+							<div class="ps-palette-rows">
+								{#each palette as item, index (item.id)}
+									<div class="ps-palette-row">
+										<div class="ps-palette-row-head">
+											<span class="ps-palette-id">palette:{item.id}</span>
+											<button
+												type="button"
+												class="ps-btn ps-btn-danger ps-btn-icon ps-btn-small"
+												disabled={CORE_PALETTE_IDS.has(item.id)}
+												title={CORE_PALETTE_IDS.has(item.id)
+													? 'Couleur de base du thème (non supprimable)'
+													: 'Supprimer cette couleur de la palette'}
+												aria-label={`Supprimer la couleur ${item.name}`}
+												onclick={() => removeThemeColor(index)}
+											>
+												×
+											</button>
+										</div>
+										<div class="ps-palette-row-fields">
+											<input
+												class="ps-input ps-palette-name"
+												type="text"
+												value={item.name}
+												disabled={CORE_PALETTE_IDS.has(item.id)}
+												title={CORE_PALETTE_IDS.has(item.id)
+													? 'Couleur de base essentielle (nom protégé)'
+													: 'Renommer cette couleur personnalisée'}
+												aria-label={`Nom de la couleur ${item.id}`}
+												oninput={(event) => updatePaletteColor(index, 'name', event.currentTarget.value)}
+											/>
+											<ColorField
+												label={item.name}
+												value={item.value}
+												palette={[]}
+												showSource={false}
+												fallback="#000000"
+												oninput={(value) => updatePaletteColor(index, 'value', value || '#000000')}
+											/>
+										</div>
+									</div>
+								{/each}
+							</div>
+						</div>
+						<h3 class="ps-panel-title ps-panel-title-spaced">Couleurs des éléments</h3>
+						<p class="ps-settings-note">
+							Choisissez « Couleur du thème » pour lier un réglage à la palette, ou « Personnalisée » pour
+							une couleur HSLA indépendante. « Auto » restaure la couleur d'héritage.
+						</p>
+						{@render renderFields(colorFields)}
+					{:else if themeSection === 'typo'}
+						{@render renderFields(typoFields)}
+					{:else if themeSection === 'buttons'}
+						<ChoiceSlider
+							label="État du bouton"
+							value={buttonState}
+							options={[
+								['normal', 'Normal'],
+								['hover', 'Survol']
+							]}
+							oninput={(value) => (buttonState = value)}
+						/>
+						{#if buttonState === 'normal'}
+							{@render renderFields(buttonNormalFields)}
+							<ParamSlider
+								label="Arrondi des boutons et champs"
+								value={Number.parseFloat(editor.site.theme?.radius) || 0}
+								min={0}
+								max={80}
+								step={1}
+								unit="px"
+								oninput={(value) => setTheme('radius', `${value}px`)}
+							/>
+						{:else}
+							{@render renderFields(buttonHoverFields)}
+						{/if}
+						{@render renderFields(buttonTransitionFields)}
+						{@render renderFields(formFields)}
+					{:else if themeSection === 'objects'}
+						{@render renderFields(objectFields)}
+					{:else if themeSection === 'rolly'}
+						{@render renderFields(rollyFields)}
+					{/if}
+				{:else if tab === 'animations'}
+					<div class="ps-settings-subtabs">
+						{#each [['elements', 'Survol'], ['dynamics', 'Dynamiques'], ['page', 'Entrée de page'], ['logo', 'Logo'], ['halo', 'Images']] as [id, label]}
+							<button
+								type="button"
+								class="ps-settings-subtab"
+								class:active={animSection === id}
+								onclick={() => (animSection = id)}
+							>
+								{label}
+							</button>
+						{/each}
+					</div>
+
+					{#if animSection === 'elements'}
+						<p class="ps-settings-note">
+							Réglez l'état <strong>Normal</strong> et l'état <strong>Survol</strong> de chaque type d'élément.
+							Quand l'animation est activée sur l'état Normal, la dynamique choisie (durée, délai, stagger,
+							easing — y compris stop motion) pilote la transition vers le survol et le retour. Laissez une
+							couleur sur « Auto » pour conserver la couleur définie dans le thème.
+						</p>
+						<ChoiceSlider
+							label="Type d'élément"
+							value={elementType}
+							options={ANIM_ELEMENT_OPTIONS}
+							oninput={(value) => (elementType = value)}
+						/>
+						<ChoiceSlider
+							label="État à modifier"
+							value={stateName}
+							options={ANIM_STATE_OPTIONS}
+							oninput={(value) => (stateName = value)}
+						/>
+						{#if stateName === 'normal'}
+							<ChoiceSlider
+								label="Animation activée (transition vers le survol)"
+								value={currentElementState.animation_enabled !== false}
+								options={[
+									[true, 'Oui'],
+									[false, 'Non']
+								]}
+								oninput={(value) => setElementState('animation_enabled', value)}
+							/>
+							<ChoiceSlider
+								label="Dynamique de l'élément"
+								value={currentElementState.dynamic || dynamics[0]?.id || 'fluid'}
+								options={dynamicOptions}
+								compact
+								oninput={(value) => setElementState('dynamic', value)}
+							/>
+						{:else}
+							<p class="ps-param-help ps-state-hint">
+								La durée, le délai, le stagger et l'easing sont ceux de la dynamique choisie dans l'état
+								Normal. Le stagger s'applique aux liens du menu.
+							</p>
+						{/if}
+						<h3 class="ps-panel-title ps-panel-title-spaced">
+							{ANIM_STATE_OPTIONS.find(([id]) => id === stateName)?.[1]} —
+							{ANIM_ELEMENT_OPTIONS.find(([id]) => id === elementType)?.[1]}
+						</h3>
+						{#each statePropertyFields as field (field.key)}
+							{#if field.kind === 'color'}
+								<ColorField
+									label={field.label}
+									value={currentElementState[field.key] ?? ''}
+									allowAuto={true}
+									fallback={resolveStateFallback(field, elementType, stateName)}
+									palette={palette}
+									oninput={(value) => setElementState(field.key, value)}
+								/>
+							{:else}
+								<ParamSlider
+									label={field.label}
+									value={Number(
+										currentElementState[field.key] ??
+											(field.key === 'scale' || field.key === 'opacity' ? 1 : 0)
+									)}
+									min={field.min}
+									max={field.max}
+									step={field.step}
+									unit={field.unit || ''}
+									help={field.help || ''}
+									oninput={(value) => setElementState(field.key, value)}
+								/>
+							{/if}
+						{/each}
+					{:else if animSection === 'dynamics'}
+						<p class="ps-settings-note">
+							Créez vos propres dynamiques d'animation : durée, délai, décalage entre éléments (stagger) et
+							courbe. Les courbes « Stop motion » avancent par paliers pour un rendu saccadé image par image.
+						</p>
+						<div class="ps-dynamic-list">
+							{#each dynamics as dyn, index (dyn.id)}
+								<div class="ps-dynamic-card">
+									<div class="ps-dynamic-head">
+										<span class="ps-palette-id">{dyn.id}</span>
+										<input
+											class="ps-input ps-dynamic-name"
+											type="text"
+											value={dyn.name}
+											aria-label={`Nom de la dynamique ${dyn.id}`}
+											oninput={(event) => {
+												dyn.name = event.currentTarget.value;
+												touch();
+											}}
+										/>
+										<button
+											type="button"
+											class="ps-btn ps-btn-danger ps-btn-icon ps-btn-small"
+											disabled={dynamics.length <= 1}
+											title="Supprimer cette dynamique"
+											aria-label={`Supprimer la dynamique ${dyn.name}`}
+											onclick={() => removeDynamic(index)}
+										>
+											×
+										</button>
+									</div>
+									<ParamSlider
+										label="Durée"
+										value={Number(dyn.duration) || 0}
+										min={40}
+										max={4000}
+										step={10}
+										unit="ms"
+										oninput={(value) => {
+											dyn.duration = value;
+											touch();
+										}}
+									/>
+									<ParamSlider
+										label="Délai avant le lancement"
+										value={Number(dyn.delay) || 0}
+										min={0}
+										max={3000}
+										step={10}
+										unit="ms"
+										oninput={(value) => {
+											dyn.delay = value;
+											touch();
+										}}
+									/>
+									<ParamSlider
+										label="Stagger (décalage entre éléments)"
+										value={Number(dyn.stagger) || 0}
+										min={0}
+										max={1500}
+										step={5}
+										unit="ms"
+										oninput={(value) => {
+											dyn.stagger = value;
+											touch();
+										}}
+									/>
+									<ChoiceSlider
+										label="Easing / courbe"
+										value={dyn.easing || 'fluid'}
+										options={ANIM_EASING_OPTIONS}
+										compact
+										oninput={(value) => {
+											dyn.easing = value;
+											touch();
+										}}
+									/>
+								</div>
+							{/each}
+						</div>
+						<div class="ps-dynamic-add">
+							<input
+								class="ps-input"
+								type="text"
+								placeholder="Nom de la nouvelle dynamique"
+								bind:value={newDynamicName}
+								onkeydown={(event) => {
+									if (event.key === 'Enter') addDynamic();
+								}}
+							/>
+							<button type="button" class="ps-btn ps-btn-primary" onclick={addDynamic}>
+								+ Ajouter
+							</button>
+						</div>
+					{:else if animSection === 'page'}
+						<p class="ps-settings-note">
+							Séquence d'entrée complète : l'en-tête apparaît lentement élément par élément, puis le contenu
+							de la page se dévoile dans l'ordre, puis les objets mosaïques du fond arrivent presque
+							simultanément avec le contenu. Désactivée automatiquement si « réduire les animations » est
+							actif sur l'appareil.
+						</p>
+						<button type="button" class="ps-btn ps-btn-primary ps-preview-btn" onclick={previewPageEntry}>
+							Rejouer l'aperçu de l'animation d'entrée
+						</button>
+						{@render renderSectionFields('page_animation', pageAnim, pageAnimationFields)}
+					{:else if animSection === 'logo'}
+						<p class="ps-settings-note">
+							Au survol du logo, chaque lettre clignote avec plusieurs couleurs harmoniques et tourne
+							aléatoirement autour de son centre de gravité avec un déplacement vertical aléatoire. La
+							dynamique choisie s'applique à chaque lettre (stagger entre lettres, durée, easing, stop
+							motion ou fluide). Le lancement automatique peut être régulier ou irrégulier.
+						</p>
+						{@render renderSectionFields('logo_animation', logoAnim, logoAnimationFields)}
+					{:else if animSection === 'halo'}
+						<p class="ps-settings-note">
+							Effet <strong>Halo Mosaic</strong> (svelte-bits HoloMosaic) : un canvas WebGL de tuiles
+							holographiques apparaît au survol des images, avec le mode de fusion choisi. Tous les
+							paramètres du shader sont réglables ci-dessous. En mode édition, l'effet est désactivé.
+						</p>
+						<label class="ps-param ps-select-param">
+							<span class="ps-param-label">Préréglage de l'effet</span>
+							<select
+								class="ps-input ps-select"
+								value={imageHalo.preset || 'chrome'}
+								onchange={(event) => applyHaloPreset(event.currentTarget.value)}
+							>
+								{#each HALO_PRESET_OPTIONS as [value, label] (value)}
+									<option {value}>{label}</option>
+								{/each}
+							</select>
+							<p class="ps-param-help">
+								Choisir un préréglage applique ses réglages recommandés ; vous pouvez ensuite ajuster
+								chaque paramètre.
+							</p>
+						</label>
+						{@render renderSectionFields('image_halo', imageHalo, haloFields)}
+					{/if}
+				{:else if tab === 'seo'}
+					<div class="ps-section-stack">
+						<p class="ps-settings-note">
+							Options de référencement : balises meta, Open Graph / Twitter, données structurées
+							<code>JSON-LD</code> (établissement local), vérification Google / Bing, Google Tag Manager,
+							<code>sitemap.xml</code> et <code>robots.txt</code> générés automatiquement.
+						</p>
+						{#each seoFields as field (field.key)}
+							{#if field.kind === 'text'}
+								<label class="ps-form-field ps-form-field-wide">
+									<span class="ps-form-label">{field.label}</span>
+									<input
+										class="ps-input"
+										type="text"
+										value={siteSeo[field.key] ?? ''}
+										oninput={(event) => setField('seo', field.key, event.currentTarget.value)}
+									/>
+								</label>
+							{:else if field.kind === 'textarea'}
+								<label class="ps-form-field ps-form-field-wide">
+									<span class="ps-form-label">{field.label}</span>
+									<textarea
+										class="ps-input ps-textarea"
+										rows="3"
+										value={siteSeo[field.key] ?? ''}
+										oninput={(event) => setField('seo', field.key, event.currentTarget.value)}
+									></textarea>
+								</label>
+							{:else if field.kind === 'choice'}
+								<ChoiceSlider
+									label={field.label}
+									value={siteSeo[field.key] ?? field.options?.[0]?.[0] ?? ''}
+									options={field.options || []}
+									oninput={(value) => setField('seo', field.key, value)}
+								/>
+							{:else if field.kind === 'color'}
+								<ColorField
+									label={field.label}
+									value={siteSeo[field.key] ?? ''}
+									allowAuto={true}
+									fallback={resolveColorValue(currentTheme, currentTheme.background_color, '#ffffff') || '#ffffff'}
+									palette={palette}
+									oninput={(value) => setField('seo', field.key, value)}
+								/>
+							{/if}
+						{/each}
+						<p class="ps-settings-note">
+							Adresse du sitemap : <code>{(siteSeo.canonical_base || '').replace(/\/+$/, '')}/sitemap.xml</code>
+						</p>
+					</div>
+				{:else if tab === 'reservation'}
+					<div class="ps-section-stack">
+						<p class="ps-settings-note">
+							Textes par défaut et objets de rendez-vous proposés dans les formulaires de contact et de
+							réservation. Chaque demande crée un message et un rendez-vous « En attente » dans
+							l’administration.
+						</p>
+						<label class="ps-form-field ps-form-field-wide">
+							<span class="ps-form-label">Texte d'introduction de la réservation</span>
+							<textarea
+								class="ps-input ps-textarea"
+								rows="4"
+								value={editor.site.reservation?.intro ?? ''}
+								oninput={(event) => setField('reservation', 'intro', event.currentTarget.value)}
+							></textarea>
+						</label>
+						<label class="ps-form-field ps-form-field-wide">
+							<span class="ps-form-label">Note (horaires / conditions)</span>
+							<textarea
+								class="ps-input ps-textarea"
+								rows="3"
+								value={editor.site.reservation?.note ?? ''}
+								oninput={(event) => setField('reservation', 'note', event.currentTarget.value)}
+							></textarea>
+						</label>
+						<label class="ps-form-field ps-form-field-wide">
+							<span class="ps-form-label">Message de confirmation</span>
+							<textarea
+								class="ps-input ps-textarea"
+								rows="2"
+								value={editor.site.reservation?.success_message ?? ''}
+								oninput={(event) => setField('reservation', 'success_message', event.currentTarget.value)}
+							></textarea>
+						</label>
+						<div class="ps-panel-section">
+							<h3 class="ps-panel-title">Objets de rendez-vous proposés</h3>
+							{#each editor.site.reservation?.topics || [] as topic, index}
+								<div class="ps-nav-row">
+									<input
+										class="ps-input"
+										type="text"
+										value={topic}
+										placeholder="Objet du rendez-vous"
+										oninput={(event) => {
+											editor.site.reservation.topics[index] = event.currentTarget.value;
+											touch();
+										}}
+									/>
+									<div class="ps-row-actions">
+										<button
+											type="button"
+											class="ps-btn ps-btn-danger ps-btn-icon"
+											aria-label="Supprimer cet objet"
+											onclick={() => {
+												editor.site.reservation.topics.splice(index, 1);
+												touch();
+											}}>×</button
+										>
+									</div>
+								</div>
+							{/each}
+							<button
+								type="button"
+								class="ps-btn ps-btn-primary"
+								onclick={() => {
+									if (!Array.isArray(editor.site.reservation.topics)) editor.site.reservation.topics = [];
+									editor.site.reservation.topics.push('Nouvel objet');
+									touch();
+								}}
+							>
+								+ Ajouter un objet
+							</button>
+						</div>
+					</div>
+				{/if}
+			</div>
+
+			<footer class="ps-settings-footer">
+				<p>Brouillon puis publication avec la page.</p>
+				<button type="button" class="ps-btn ps-btn-dark" onclick={() => (editor.settingsOpen = false)}>
+					Fermer
+				</button>
+			</footer>
+		</aside>
+	</div>
+{/if}

@@ -1,0 +1,203 @@
+<script>
+	import { afterNavigate, beforeNavigate } from '$app/navigation';
+	import { browser } from '$app/environment';
+	import Header from '$lib/components/site/Header.svelte';
+	import Footer from '$lib/components/site/Footer.svelte';
+	import BackgroundObjects from '$lib/components/site/BackgroundObjects.svelte';
+	import EditorLayer from '$lib/components/site/EditorLayer.svelte';
+	import { rollyScene } from '$lib/actions/rolly.js';
+	import { refreshRolly, resetRollyScroll, updateRollySettings } from '$lib/scroll/rolly-store.js';
+	import { refreshMotion } from '$lib/scroll/motion.js';
+	import { themeStyleText, resolveColorValue, editor } from '$lib/edit/editor.svelte.js';
+	import { localeInfo } from '$lib/i18n.js';
+	import { page as pageState } from '$app/state';
+
+	let { data, children } = $props();
+
+	const themeCss = $derived(themeStyleText(data.site?.theme || {}));
+	const seo = $derived(data.site?.seo || {});
+	const identity = $derived(data.site?.identity || {});
+	const currentLocale = $derived(localeInfo(data.locale || 'fr'));
+	const seoThemeColor = $derived(
+		resolveColorValue(
+			data.site?.theme || {},
+			seo.theme_color || data.site?.theme?.background_color,
+			'#2f446d'
+		) || '#2f446d'
+	);
+	const canonicalBase = $derived.by(() => {
+		const raw = String(seo.canonical_base || '').trim();
+		return (raw || pageState.url?.origin || '').replace(/\/+$/, '');
+	});
+	const gtmId = $derived.by(() => {
+		const raw = String(seo.gtm_id || '').trim();
+		return /^GTM-[A-Z0-9]+$/i.test(raw) ? raw.toUpperCase() : '';
+	});
+	const introEnabled = $derived(data.site?.theme?.page_animation?.enabled !== false);
+	const introScript =
+		"(function(){try{var d=document.documentElement;if(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;d.classList.add('ps-intro-pending','ps-intro-running');setTimeout(function(){d.classList.remove('ps-intro-pending','ps-intro-running');},9000);}catch(e){}})();";
+	const jsonLdHtml = $derived.by(() => {
+		const base = canonicalBase;
+		const siteName = seo.site_name || 'Patrimoine & Sérénité';
+		const sameAs = String(seo.same_as || '')
+			.split(/\r?\n/)
+			.map((line) => line.trim())
+			.filter((line) => /^https?:\/\//i.test(line));
+		const ogImage = String(seo.og_image || '').trim();
+		const image = ogImage
+			? /^https?:\/\//i.test(ogImage)
+				? ogImage
+				: `${base}${ogImage.startsWith('/') ? ogImage : `/${ogImage}`}`
+			: `${base}/images/hero-accueil.jpg`;
+		const organization = {
+			'@type': seo.business_type || 'ProfessionalService',
+			'@id': `${base}/#organization`,
+			name: siteName,
+			url: `${base}/`,
+			image,
+			description: seo.description || '',
+			telephone: String(identity.phone_href || '').replace(/^tel:/i, '') || identity.phone || '',
+			email: identity.email || '',
+			priceRange: seo.price_range || '',
+			address: {
+				'@type': 'PostalAddress',
+				streetAddress: seo.street_address || identity.address_line1 || '',
+				postalCode: seo.postal_code || '',
+				addressLocality: seo.city || '',
+				addressRegion: seo.region || '',
+				addressCountry: seo.country || 'FR'
+			},
+			areaServed: seo.city || '',
+			openingHours: seo.opening_hours || '',
+			founder:
+				seo.author || identity.author_name
+					? { '@type': 'Person', name: seo.author || identity.author_name }
+					: undefined,
+			sameAs: sameAs.length ? sameAs : undefined
+		};
+		const website = {
+			'@type': 'WebSite',
+			'@id': `${base}/#website`,
+			url: `${base}/`,
+			name: siteName,
+			inLanguage: String(seo.locale || 'fr_FR').replace('_', '-'),
+			publisher: { '@id': `${base}/#organization` }
+		};
+		const pruneEmpty = (value) => {
+			if (Array.isArray(value)) {
+				const list = value.map(pruneEmpty).filter((item) => item !== undefined);
+				return list.length ? list : undefined;
+			}
+			if (value && typeof value === 'object') {
+				const out = {};
+				for (const [key, item] of Object.entries(value)) {
+					const clean = pruneEmpty(item);
+					if (clean !== undefined) out[key] = clean;
+				}
+				return Object.keys(out).length ? out : undefined;
+			}
+			if (value === undefined || value === null || value === '') return undefined;
+			return value;
+		};
+		const payload = pruneEmpty({ '@context': 'https://schema.org', '@graph': [organization, website] });
+		return JSON.stringify(payload).replace(/</g, '\\u003c');
+	});
+	const gtmHtml = $derived.by(() => {
+		if (!gtmId) return '';
+		const open = '<' + 'script>';
+		const close = '<' + '/script>';
+		return (
+			open +
+			`(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','${gtmId}');` +
+			close
+		);
+	});
+	const rollyParams = $derived({
+		ease: Number(data.site?.theme?.rolly_ease) > 0 ? Number(data.site.theme.rolly_ease) : 0.12,
+		virtualScroll: {
+			mouseMultiplier:
+				Number(data.site?.theme?.rolly_mouse_multiplier) > 0
+					? Number(data.site.theme.rolly_mouse_multiplier)
+					: 1,
+			touchMultiplier:
+				Number(data.site?.theme?.rolly_touch_multiplier) > 0
+					? Number(data.site.theme.rolly_touch_multiplier)
+					: 1.7
+		}
+	});
+
+	$effect(() => {
+		if (!browser) return;
+		updateRollySettings({
+			ease: rollyParams.ease,
+			mouseMultiplier: rollyParams.virtualScroll.mouseMultiplier,
+			touchMultiplier: rollyParams.virtualScroll.touchMultiplier
+		});
+	});
+
+	$effect(() => {
+		if (!browser) return;
+		document.documentElement.lang = currentLocale.htmlLang;
+	});
+
+	// Rejouer la séquence d'entrée complète lors des navigations internes :
+	// on masque les cibles avant que la nouvelle page ne soit peinte, puis
+	// PageView/Header/BackgroundObjects appliquent leurs états initiaux GSAP.
+	beforeNavigate(({ to, willUnload }) => {
+		if (!browser || willUnload || !to) return;
+		if (editor.active) return;
+		const path = to.url?.pathname || '';
+		if (path.startsWith('/admin') || path.startsWith('/auth')) return;
+		const enabled = pageState.data?.site?.theme?.page_animation?.enabled !== false;
+		if (!enabled) return;
+		if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+		const html = document.documentElement;
+		html.classList.remove('ps-intro-pending', 'ps-intro-running');
+		// Force un reflow puis masque : la page suivante démarre sans flash.
+		void html.offsetWidth;
+		html.classList.add('ps-intro-pending', 'ps-intro-running');
+		window.setTimeout(() => {
+			if (!document.documentElement.dataset.psAnimating) {
+				document.documentElement.classList.remove('ps-intro-pending', 'ps-intro-running');
+			}
+		}, 2500);
+	});
+
+	afterNavigate(() => {
+		resetRollyScroll();
+		requestAnimationFrame(() => {
+			refreshRolly();
+			refreshMotion();
+		});
+	});
+</script>
+
+<svelte:head>
+	<meta name="theme-color" content={seoThemeColor} />
+	{#if introEnabled}{@html `<script>${introScript}</script>`}{/if}
+	{#if seo.google_verification}<meta name="google-site-verification" content={seo.google_verification} />{/if}
+	{#if seo.bing_verification}<meta name="msvalidate.01" content={seo.bing_verification} />{/if}
+	{@html `<script type="application/ld+json">${jsonLdHtml}</script>`}
+	{#if gtmHtml}{@html gtmHtml}{/if}
+	{@html `<style id="ps-theme-vars">${themeCss}</style>`}
+	{#each data.themeFonts?.preloads || [] as preload (preload.href)}
+		<link rel="preload" as="font" type={preload.type} href={preload.href} crossorigin="anonymous" />
+	{/each}
+	{#each data.themeFonts?.cssUrls || [] as url (url)}
+		<link rel="stylesheet" href={url} data-ps-font={url} />
+	{/each}
+</svelte:head>
+
+<BackgroundObjects theme={data.site?.theme || {}} />
+
+<div class="site-shell" use:rollyScene={rollyParams}>
+	<div class="ps-site" data-rolly-scene>
+		<Header site={data.site} user={data.user} />
+		<main id="contenu">
+			{@render children()}
+		</main>
+		<Footer site={data.site} />
+	</div>
+</div>
+
+<EditorLayer user={data.user} site={data.site} />
