@@ -1935,22 +1935,14 @@
 							holographiques apparaît au survol des images, avec le mode de fusion choisi. Tous les
 							paramètres du shader sont réglables ci-dessous. En mode édition, l'effet est désactivé.
 						</p>
-						<label class="ps-param ps-select-param">
-							<span class="ps-param-label">Préréglage de l'effet</span>
-							<select
-								class="ps-input ps-select"
-								value={imageHalo.preset || 'chrome'}
-								onchange={(event) => applyHaloPreset(event.currentTarget.value)}
-							>
-								{#each HALO_PRESET_OPTIONS as [value, label] (value)}
-									<option {value}>{label}</option>
-								{/each}
-							</select>
-							<p class="ps-param-help">
-								Choisir un préréglage applique ses réglages recommandés ; vous pouvez ensuite ajuster
-								chaque paramètre.
-							</p>
-						</label>
+						<ChoiceSlider
+							label="Préréglage de l'effet"
+							value={imageHalo.preset || 'chrome'}
+							options={HALO_PRESET_OPTIONS}
+							compact
+							help="Choisir un préréglage applique ses réglages recommandés ; vous pouvez ensuite ajuster chaque paramètre."
+							oninput={(value) => applyHaloPreset(value)}
+						/>
 						{@render renderSectionFields('image_halo', imageHalo, haloFields)}
 					{/if}
 				{:else if tab === 'seo'}
