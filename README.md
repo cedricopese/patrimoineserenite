@@ -1,6 +1,6 @@
 # Patrimoine & Sérénité — site, édition en ligne et administration
 
-Refonte complète du site **Patrimoine & Sérénité** (conseil en gestion de patrimoine indépendant) en conservant l'apparence historique : typographies ACaslon Pro / Hurme Geometric Sans / Marta servies localement, grille en rangées pleine largeur, palette bleu `#2f446d` / or `#dab787` / gris clair, boutons verts, filets dorés, images et objets mosaïques du fond.
+Refonte complète du site **Patrimoine & Sérénité** (conseil en gestion de patrimoine indépendant) en conservant l'apparence historique : typographies ACaslon Pro / Hurme Geometric Sans / Marta servies localement, grille en rangées pleine largeur, palette bleu `#2f446d` / or `#dab787` / gris clair, boutons verts, filets dorés, images et documents historiques. Les graphiques décoratifs en overlay (objets mosaïques de fond et halo sur images) ont été retirés : aucun élément décoratif n'est superposé au contenu.
 
 - **Stack** : SvelteKit 2 / Svelte 5 (runes), Tailwind CSS 4 (administration, éditeur et panneau de réglages), PocketBase 0.35, GSAP, Rolly.js.
 - **Site public** : `/` (Accueil), `/notre-societe`, `/notre-offre`, `/nos-agrements-et-diplomes`, `/contact`, `/mentions-legales`, plus toute page dynamique créée dans l'admin.
@@ -111,13 +111,12 @@ Onglets :
   - *Couleurs* : palette du thème et couleurs de chaque élément ;
   - *Typographie* : polices titres / texte / menus / titres de section & boutons, tailles, graisses, interlignes, casse, interlettrage ;
   - *Boutons* : état normal et état survol (fond, texte, bordure, épaisseur), padding, taille du texte, arrondi, transition (durée + courbe), et images/champs (arrondi des images, fond/bordure/texte des champs) ;
-  - *Objets* : opacité, échelle et vitesse de parallaxe propre à chacun des 4 objets mosaïques du fond ;
-  - *Rolly* : ease, sensibilité souris/tactile, largeur et couleur de la poignée de scroll, largeur au survol.
+    - *Rolly* : ease, sensibilité souris/tactile, largeur et couleur de la poignée de scroll, largeur au survol.
 - **Animations** :
   - *Survol* : états **Normal** et **Survol** des liens du menu, titres, paragraphes et liens du contenu (couleur, fond, déplacement X/Y, échelle, rotation, opacité, interlettrage ; couleur sur « Auto » = couleur du thème). L'option animation activée/désactivée et la dynamique choisie sur l'état Normal pilotent la transition vers le survol et le retour ; désactivée, la transition est instantanée ; le stagger s'applique aux liens du menu ;
   - *Dynamiques* : création/suppression de dynamiques réutilisables (nom, durée, délai, stagger, easing fluide, doux, naturel, linéaire, stop motion 3 / 6 / 12 images) ;
-  - *Entrée de page* : activation, dynamique, durée et décalage du header, délai et décalage des objets de fond, bouton « Rejouer l'aperçu » ;
-  - *Logo* (optionnel, désactivé par défaut) et *Images* (effet Halo Mosaic, désactivé par défaut).
+  - *Entrée de page* : activation, dynamique, durée et décalage du header, bouton « Rejouer l'aperçu » ;
+  - *Logo* (optionnel, désactivé par défaut).
 - **SEO** : nom du site, modèle de titre (`%s`), titre par défaut, description, mots-clés, URL canonique de base, image de partage, compte Twitter/X, indexation autorisée/bloquée, codes de vérification Google Search Console et Bing, Google Tag Manager, `theme-color`, type d'établissement, fourchette de prix, adresse, ville/région/pays, horaires, profils `sameAs`, locale, fondateur/auteur.
 - **Réservation** : texte d'introduction, note, message de confirmation et objets de rendez-vous proposés.
 
@@ -129,14 +128,14 @@ Chaque réglage de couleur du site (y compris les couleurs de survol, les couleu
 
 ## Animation d'entrée de page
 
-À chaque chargement **et à chaque navigation interne** : l'en-tête apparaît séquentiellement (plus lent), puis tous les éléments du contenu (titres, paragraphes, éléments de listes, images, champs de formulaire rapides), pendant que les 4 objets mosaïques du fond arrivent presque simultanément avec le contenu (léger décalage configurable). Un masque anti-flash (`html.ps-intro-pending`) masque les cibles avant l'hydratation, GSAP applique ses états initiaux puis retire le masque, et les transitions CSS de survol sont neutralisées pendant l'entrée (`html.ps-intro-running`). Avec `prefers-reduced-motion: reduce` : aucune animation d'entrée, contenu immédiatement visible, aucun scroll virtuel (scroll natif).
+À chaque chargement **et à chaque navigation interne** : l'en-tête apparaît séquentiellement (plus lent), puis tous les éléments du contenu (titres, paragraphes, éléments de listes, images, champs de formulaire rapides) se dévoilent les uns après les autres. Aucun graphique décoratif n'est superposé au contenu. Un masque anti-flash (`html.ps-intro-pending`) masque les cibles avant l'hydratation, GSAP applique ses états initiaux puis retire le masque, et les transitions CSS de survol sont neutralisées pendant l'entrée (`html.ps-intro-running`). Avec `prefers-reduced-motion: reduce` : aucune animation d'entrée, contenu immédiatement visible, aucun scroll virtuel (scroll natif).
 
-## Scroll Rolly, GSAP et parallaxe
+## Scroll Rolly et GSAP
 
 - Rolly.js gère le scroll virtuel (`src/lib/actions/rolly.js`, état partagé `src/lib/scroll/rolly-store.js`).
-- La largeur de la barre de défilement native est mesurée avant l'activation de Rolly puis réservée à droite de la scène virtuelle et des objets de fond : aucun décalage du contenu, barre Rolly cliquable au bord de la fenêtre.
+- La largeur de la barre de défilement native est mesurée avant l'activation de Rolly puis réservée à droite de la scène virtuelle : aucun décalage du contenu, barre Rolly cliquable au bord de la fenêtre.
 - La poignée de scroll est carrée (sans arrondi), de largeur et de couleur paramétrables, avec élargissement doux au survol.
-- GSAP anime les 4 objets mosaïques (`BackgroundObjects.svelte`) selon la position Rolly : translation verticale uniquement, vitesse propre à chaque objet, opacité et échelle réglables. La rotation décorative est portée par un enfant distinct.
+- GSAP gère l'animation d'entrée de page et l'en-tête ; aucun overlay graphique décoratif n'est ajouté sur le contenu ou les images.
 
 ## SEO et référencement
 
@@ -181,7 +180,7 @@ npm run pb:seed      # contenus initiaux
 
 - `npm run check` : 0 erreur (7 avertissements d'accessibilité connus sur les éléments `contenteditable` de l'éditeur).
 - `npm run build` : build production réussi.
-- Tests navigateur (Chrome headless, 1440 px et 360 px, complétés par des vérifications 768/1024 px) : apparence historique sur les 6 pages, aucun débordement horizontal, édition en place, brouillon/publication, thèmes (enregistrer/appliquer/supprimer), palette et HSLA (hex exact, mise à jour immédiate des variables), sliders (0 champ numérique), polices locales (aucune requête Google Fonts/Fontshare, préchargement), survols et dynamiques, animation d'entrée rejouée en navigation interne, scrollbar Rolly (carrée, largeur/couleur, élargissement au survol), parallaxe des 4 objets, SEO/JSON-LD/sitemap/robots, GTM, 404, redirection `/accueil`, `prefers-reduced-motion`, création de pages via Pages et Navigation, médiathèque et upload.
+- Tests navigateur (Chrome headless, 1440 px et 360 px, complétés par des vérifications 768/1024 px) : apparence historique sur les 6 pages, aucun débordement horizontal, édition en place, brouillon/publication, thèmes (enregistrer/appliquer/supprimer), palette et HSLA (hex exact, mise à jour immédiate des variables), sliders (0 champ numérique), polices locales (aucune requête Google Fonts/Fontshare, préchargement), survols et dynamiques, animation d'entrée rejouée en navigation interne, scrollbar Rolly (carrée, largeur/couleur, élargissement au survol), absence de graphiques décoratifs en overlay, SEO/JSON-LD/sitemap/robots, GTM, 404, redirection `/accueil`, `prefers-reduced-motion`, création de pages via Pages et Navigation, médiathèque et upload.
 - Tests API : contact, contact-rendez-vous, réservation, validation/assainissement, authentification, rendez-vous admin.
 - Données de test PocketBase supprimées après validation (collections ne contenant que les pages, réglages et médias par défaut ; aucun message, rendez-vous, thème ni média téléversé de test).
 

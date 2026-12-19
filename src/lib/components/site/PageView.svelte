@@ -162,15 +162,15 @@
 		introTween = timeline;
 	}
 
-	// Rejoue la séquence complète (header + contenu + objets) pour l'aperçu en
-	// direct pendant l'édition des paramètres d'animation.
+	// Rejoue la séquence complète (header + contenu) pour l'aperçu en direct
+	// pendant l'édition des paramètres d'animation.
 	function replayEntryPreview() {
 		if (!browser || !editor.active || !editor.settingsOpen) return;
 		if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 		introTween?.kill();
 		introTween = null;
 		const theme = editor.site?.theme || {};
-		const previewSchedule = computePageEntrySchedule(theme, { navigation: false });
+		const previewSchedule = computePageEntrySchedule(theme);
 		const main = document.querySelector('.ps-site main');
 		const items = collectContentItems(main);
 		if (!previewSchedule) {
@@ -198,7 +198,7 @@
 
 		// Séquence complète à chaque chargement ET à chaque navigation interne.
 		const theme = pageState.data?.site?.theme || {};
-		const schedule = computePageEntrySchedule(theme, { navigation: false });
+		const schedule = computePageEntrySchedule(theme);
 		if (!schedule) {
 			clearIntroPending();
 			return;
@@ -209,8 +209,8 @@
 		if (items.length) animateContentItems(items, schedule);
 
 		enterFrame = requestAnimationFrame(() => {
-			// Les états initiaux GSAP sont appliqués : on déclenche header +
-			// objets de fond, puis on retire le masque anti-flash.
+			// Les états initiaux GSAP sont appliqués : on déclenche l'animation
+			// de l'en-tête, puis on retire le masque anti-flash.
 			window.dispatchEvent(new CustomEvent('ps:page-enter', { detail: { schedule } }));
 			html.dataset.psEntered = '1';
 			if (items.length) {
@@ -218,9 +218,7 @@
 			} else {
 				html.classList.remove('ps-intro-pending');
 				const totalMs =
-					(schedule.backgroundDelay + schedule.dynamic.duration / 1000 + schedule.backgroundStagger * 4) *
-						1000 +
-					180;
+					(schedule.contentDelay + schedule.dynamic.duration / 1000) * 1000 + 180;
 				finishTimer = setTimeout(finishIntro, totalMs);
 			}
 		});

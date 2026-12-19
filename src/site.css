@@ -102,8 +102,6 @@
 	--ps-font-body: 'ACaslon Pro', Georgia, 'Times New Roman', serif;
 	--ps-font-accent: 'Hurme Geometric Sans', 'Helvetica Neue', Arial, sans-serif;
 	--ps-font-menu: 'Marta', Georgia, 'Times New Roman', serif;
-	--ps-objects-opacity: 0.12;
-	--ps-objects-scale: 1;
 	--ps-site-max-width: 100%;
 	--ps-header-max-width: 100%;
 	--ps-body-font-size: 16px;
@@ -228,102 +226,9 @@ body {
 html.rolly-active {
 	overflow: hidden;
 }
-/* La scène virtuelle et les objets de fond réservent la largeur de l'ancienne
-   barre native : aucun décalage du contenu, barre Rolly cliquable au bord. */
-html.rolly-active .background-objects {
-	right: var(--ps-native-gutter, 0px);
-	width: auto;
-}
-
 .site-shell {
 	position: relative;
 	width: 100%;
-}
-
-/* --------------------------------------------------------------------------
-   Objets mosaïques décoratifs du fond (parallaxe GSAP verticale)
-   -------------------------------------------------------------------------- */
-.background-objects {
-	display: none;
-	position: fixed;
-	inset: 0;
-	z-index: 1;
-	width: 100%;
-	height: 100vh;
-	overflow: hidden;
-	pointer-events: none;
-	opacity: var(--ps-objects-opacity, 0.16);
-	transform: scale(var(--ps-objects-scale, 1));
-	transform-origin: center center;
-}
-.background-objects .objects {
-	position: absolute;
-	rotate: none !important;
-	will-change: transform;
-}
-.background-objects .object-shape {
-	position: absolute;
-	inset: 0;
-	display: block;
-	background-repeat: no-repeat;
-	background-size: contain;
-	background-position: center;
-	pointer-events: none;
-}
-.background-objects #object-1 {
-	width: 320px;
-	aspect-ratio: 1;
-	top: 520px;
-	left: -150px;
-}
-.background-objects #object-1 .object-shape {
-	background-image: url('/images/object-1.svg');
-	rotate: -12deg;
-}
-.background-objects #object-2 {
-	width: 340px;
-	aspect-ratio: 1;
-	top: 760px;
-	right: -150px;
-}
-.background-objects #object-2 .object-shape {
-	background-image: url('/images/object-2.svg');
-	rotate: 16deg;
-}
-.background-objects #object-3 {
-	width: 360px;
-	aspect-ratio: 280 / 220;
-	top: 1320px;
-	left: -150px;
-}
-.background-objects #object-3 .object-shape {
-	background-image: url('/images/object-3.svg');
-	rotate: 6deg;
-}
-.background-objects #object-4 {
-	width: 300px;
-	aspect-ratio: 220 / 280;
-	top: 1840px;
-	right: -130px;
-}
-.background-objects #object-4 .object-shape {
-	background-image: url('/images/object-4.svg');
-	rotate: -8deg;
-}
-@media (min-width: 1024px) {
-	.background-objects {
-		display: block;
-	}
-}
-@media (min-width: 1700px) {
-	.background-objects #object-1,
-	.background-objects #object-3 {
-		left: -110px;
-	}
-	.background-objects #object-2,
-	.background-objects #object-4 {
-		right: -110px;
-	}
 }
 
 /* --------------------------------------------------------------------------
@@ -611,7 +516,7 @@ html.rolly-active .background-objects {
 	background: var(--ps-primary, #2f446d);
 	color: #ffffff;
 }
-.ps-hero-media.ps-holo-image,
+.ps-hero-media.ps-image-wrap,
 .ps-hero-fallback {
 	position: absolute;
 	inset: 0;
@@ -739,14 +644,24 @@ html.rolly-active .background-objects {
 .ps-profile.has-media > .ps-media {
 	flex: 1 1 50%;
 }
-.ps-media > .ps-holo-image {
+.ps-image-wrap {
+	position: relative;
+	display: block;
+	width: 100%;
+	isolation: isolate;
+}
+.ps-media > .ps-image-wrap,
+.ps-band-media > .ps-image-wrap,
+.ps-gallery-item > .ps-image-wrap {
 	position: absolute;
 	inset: 0;
 	display: block;
 	width: 100%;
 	height: 100%;
 }
-.ps-media > .ps-holo-image > img {
+.ps-media > .ps-image-wrap img,
+.ps-band-media > .ps-image-wrap img,
+.ps-gallery-item > .ps-image-wrap img {
 	position: absolute;
 	inset: 0;
 	width: 100%;
@@ -1171,13 +1086,6 @@ html.rolly-active .background-objects {
 	margin: 0;
 	overflow: hidden;
 }
-.ps-band-media > .ps-holo-image {
-	position: absolute;
-	inset: 0;
-	display: block;
-	width: 100%;
-	height: 100%;
-}
 .ps-band-img {
 	position: absolute;
 	inset: 0;
@@ -1233,13 +1141,6 @@ html.rolly-active .background-objects {
 	overflow: hidden;
 	background: #e8e4dd;
 	border-radius: var(--ps-image-radius, 0px);
-}
-.ps-gallery-item > .ps-holo-image {
-	position: absolute;
-	inset: 0;
-	display: block;
-	width: 100%;
-	height: 100%;
 }
 .ps-gallery-img {
 	position: absolute;
@@ -1695,7 +1596,8 @@ html.rolly-active .background-objects {
 }
 
 .ps-image-edit {
-	position: relative;
+	position: absolute;
+	inset: 0;
 	display: block;
 	width: 100%;
 	height: 100%;
@@ -2024,33 +1926,6 @@ html.ps-panel-dragging .ps-admin-launcher {
 }
 
 /* --------------------------------------------------------------------------
-   Halo Mosaic (survol des images, désactivé par défaut)
-   -------------------------------------------------------------------------- */
-.ps-holo-image {
-	position: relative;
-	display: block;
-	width: 100%;
-	isolation: isolate;
-}
-.ps-holo-overlay {
-	position: absolute;
-	inset: 0;
-	z-index: 4;
-	display: block;
-	overflow: hidden;
-	border-radius: var(--ps-image-radius, 0px);
-	opacity: 0;
-	pointer-events: none;
-	transition: opacity var(--ps-holo-fade, 350ms) ease;
-}
-.ps-holo-overlay.is-visible {
-	opacity: 1;
-}
-.ps-holo-overlay canvas {
-	border-radius: inherit;
-}
-
-/* --------------------------------------------------------------------------
    Masque anti-flash & neutralisation des transitions pendant l'entrée GSAP
    -------------------------------------------------------------------------- */
 html.ps-intro-pending:not(.ps-editing) .ps-site header .site-logo,
@@ -2067,16 +1942,14 @@ html.ps-intro-pending:not(.ps-editing) .ps-site main .ps-file-list > li,
 html.ps-intro-pending:not(.ps-editing) .ps-site main figure.ps-media,
 html.ps-intro-pending:not(.ps-editing) .ps-site main .ps-form-field,
 html.ps-intro-pending:not(.ps-editing) .ps-site main .ps-form-actions,
-html.ps-intro-pending:not(.ps-editing) .ps-site main .ps-form-status,
-html.ps-intro-pending:not(.ps-editing) .background-objects .objects {
+html.ps-intro-pending:not(.ps-editing) .ps-site main .ps-form-status {
 	opacity: 0 !important;
 }
 html.ps-intro-running .ps-site header .site-logo,
 html.ps-intro-running .ps-site header .site-menu > li,
 html.ps-intro-running .ps-site header .site-menu > li > a,
 html.ps-intro-running .ps-site header .ps-lang,
-html.ps-intro-running .ps-site main *,
-html.ps-intro-running .background-objects .objects {
+html.ps-intro-running .ps-site main * {
 	transition: none !important;
 }
 
@@ -2096,8 +1969,7 @@ html.ps-intro-running .background-objects .objects {
 		transition-duration: 0.01ms !important;
 		transition-delay: 0ms !important;
 	}
-	.ps-site .ps-gallery-item,
-	.ps-site .ps-holo-overlay {
+	.ps-site .ps-gallery-item {
 		transition: none !important;
 	}
 }

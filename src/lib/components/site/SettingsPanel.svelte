@@ -39,7 +39,6 @@
 	);
 	const pageAnim = $derived(currentTheme.page_animation || {});
 	const logoAnim = $derived(currentTheme.logo_animation || {});
-	const imageHalo = $derived(currentTheme.image_halo || {});
 	const siteSeo = $derived(editor.site?.seo || {});
 	const currentElementState = $derived(
 		currentTheme.element_states?.[elementType]?.[stateName] || {}
@@ -96,8 +95,6 @@
 			dynamic: pa.dynamic || '',
 			header_duration: Number(pa.header_duration) || 0,
 			header_stagger: Number(pa.header_stagger) || 0,
-			background_delay: Number(pa.background_delay) || 0,
-			background_stagger: Number(pa.background_stagger) || 0,
 			dyn: activeDyn
 				? [activeDyn.duration, activeDyn.delay, activeDyn.stagger, activeDyn.easing]
 				: null
@@ -238,7 +235,7 @@
 		const defaults = clone(DEFAULT_SETTINGS.theme);
 		const saved = clone(theme);
 		const merged = { ...defaults, ...saved };
-		for (const key of ['page_animation', 'logo_animation', 'image_halo']) {
+		for (const key of ['page_animation', 'logo_animation']) {
 			if (saved[key] && typeof saved[key] === 'object') {
 				merged[key] = { ...defaults[key], ...saved[key] };
 			}
@@ -404,7 +401,6 @@
 		['colors', 'Couleurs'],
 		['typo', 'Typographie'],
 		['buttons', 'Boutons'],
-		['objects', 'Objets'],
 		['rolly', 'Rolly']
 	];
 
@@ -706,15 +702,6 @@
 		{ key: 'input_text_color', label: 'Texte des champs', kind: 'color', fallback: '#8a8a8a' }
 	];
 
-	const objectFields = [
-		{ key: 'objects_opacity', label: 'Opacité des objets mosaïques de fond', kind: 'number', min: 0, max: 1, step: 0.02 },
-		{ key: 'objects_scale', label: 'Échelle des objets de fond', kind: 'number', min: 0.2, max: 2, step: 0.05 },
-		{ key: 'parallax_speed_1', label: 'Objet 1 (rosace) — vitesse parallaxe', kind: 'number', min: 0, max: 0.9, step: 0.02 },
-		{ key: 'parallax_speed_2', label: 'Objet 2 (éclat) — vitesse parallaxe', kind: 'number', min: 0, max: 0.9, step: 0.02 },
-		{ key: 'parallax_speed_3', label: 'Objet 3 (éventail) — vitesse parallaxe', kind: 'number', min: 0, max: 0.9, step: 0.02 },
-		{ key: 'parallax_speed_4', label: 'Objet 4 (mosaïque) — vitesse parallaxe', kind: 'number', min: 0, max: 0.9, step: 0.02 }
-	];
-
 	const rollyFields = [
 		{ key: 'rolly_ease', label: 'Douceur du scroll (ease)', kind: 'number', min: 0.02, max: 0.4, step: 0.01 },
 		{ key: 'rolly_mouse_multiplier', label: 'Sensibilité souris / molette', kind: 'number', min: 0.2, max: 3, step: 0.1 },
@@ -770,41 +757,6 @@
 		['tetradic', 'Tétradiques'],
 		['square', 'Carrées']
 	];
-	const BLEND_MODE_OPTIONS = [
-		['normal', 'Normal'],
-		['multiply', 'Produit (multiply)'],
-		['screen', 'Écran (screen)'],
-		['overlay', 'Incrustation (overlay)'],
-		['darken', 'Obscurcir (darken)'],
-		['lighten', 'Éclaircir (lighten)'],
-		['color-dodge', 'Densité couleur + (color-dodge)'],
-		['color-burn', 'Densité couleur - (color-burn)'],
-		['hard-light', 'Lumière crue (hard-light)'],
-		['soft-light', 'Lumière douce (soft-light)'],
-		['difference', 'Différence'],
-		['exclusion', 'Exclusion'],
-		['hue', 'Teinte'],
-		['saturation', 'Saturation'],
-		['color', 'Couleur'],
-		['luminosity', 'Luminosité']
-	];
-	const HALO_PRESET_DEFAULTS = {
-		chrome: {},
-		prism: { metal_color: '#c8cdd8', scatter: 0.12, tilt: 0.12, bands: 1, intensity: 1, saturation: 1, glitter: 0.4, sheen: 0.5 },
-		gold: { metal_color: '#f0c674', spectrum: 'warm', tile_size: 1.25, roundness: 0.22, ripple: 0.45, swirl: 0.8, sheen: 0.9, glitter: 0.55, scatter: 0.12, tilt: 0.12, bands: 1, intensity: 1, saturation: 1 },
-		opal: { metal_color: '#f2e9e2', spectrum: 'pearl', saturation: 0.85, tile_size: 1.7, gap: 0.05, roundness: 0.35, bevel: 0.6, swirl: 0.65, bands: 0.8, ripple: 0.35, glitter: 0.25, speed: 0.35 },
-		glacier: { metal_color: '#cfe3ff', spectrum: 'cool', tile_size: 0.75, rotation: 45, tilt: 0.2, ripple: 0.9, bands: 1.2, glitter: 0.5, scatter: 0.12, intensity: 1, saturation: 1, sheen: 0.5 },
-		shatter: { metal_color: '#c8cdd8', tile_size: 0.6, gap: 0.12, roundness: 0.25, scatter: 1, tilt: 0.3, ripple: 0, glitter: 0.6, speed: 0.7, bands: 1, intensity: 1, saturation: 1, sheen: 0.5 }
-	};
-	const HALO_PRESET_OPTIONS = [
-		['chrome', 'Chrome'],
-		['prism', 'Prism'],
-		['gold', 'Gold'],
-		['opal', 'Opal'],
-		['glacier', 'Glacier'],
-		['shatter', 'Shatter']
-	];
-
 	const statePropertyFields = [
 		{ key: 'color', label: 'Couleur', kind: 'color', allowAuto: true, fallback: 'text' },
 		{ key: 'background', label: 'Fond', kind: 'color', allowAuto: true, fallback: 'transparent' },
@@ -821,8 +773,6 @@
 		{ key: 'dynamic', label: 'Dynamique', kind: 'dynamic' },
 		{ key: 'header_duration', label: 'Durée d’apparition du header', kind: 'number', min: 100, max: 3000, step: 10, unit: 'ms' },
 		{ key: 'header_stagger', label: 'Décalage entre éléments du header', kind: 'number', min: 0, max: 800, step: 10, unit: 'ms' },
-		{ key: 'background_delay', label: 'Délai des objets de fond après le contenu', kind: 'number', min: 0, max: 2000, step: 10, unit: 'ms' },
-		{ key: 'background_stagger', label: 'Décalage entre objets de fond', kind: 'number', min: 0, max: 800, step: 10, unit: 'ms' }
 	];
 
 	const logoAnimationFields = [
@@ -838,45 +788,6 @@
 		{ key: 'auto_interval', label: 'Intervalle régulier', kind: 'number', min: 1, max: 300, step: 1, unit: 's', showIf: (t) => Boolean(t.auto_enabled) && t.auto_mode !== 'irregular' },
 		{ key: 'auto_interval_min', label: 'Intervalle minimum (irrégulier)', kind: 'number', min: 1, max: 300, step: 1, unit: 's', showIf: (t) => Boolean(t.auto_enabled) && t.auto_mode === 'irregular' },
 		{ key: 'auto_interval_max', label: 'Intervalle maximum (irrégulier)', kind: 'number', min: 1, max: 300, step: 1, unit: 's', showIf: (t) => Boolean(t.auto_enabled) && t.auto_mode === 'irregular' }
-	];
-
-	const haloFields = [
-		{ key: 'enabled', label: 'Effet Halo Mosaic au survol des images', kind: 'choice', options: [[true, 'Oui'], [false, 'Non']] },
-		{ key: 'blend_mode', label: 'Mode de fusion avec l’image', kind: 'select', options: BLEND_MODE_OPTIONS },
-		{ key: 'color', label: 'Couleur des tuiles', kind: 'color', fallback: '#14110e' },
-		{ key: 'metal_color', label: 'Couleur du métal / reflets', kind: 'color', fallback: '#e8ebf1' },
-		{ key: 'spectrum', label: 'Spectre lumineux', kind: 'choice', options: [['full', 'Complet'], ['warm', 'Chaud'], ['cool', 'Froid'], ['pearl', 'Perle']] },
-		{ key: 'filter', label: 'Filtre', kind: 'choice', options: [['none', 'Aucun'], ['ascii', 'ASCII'], ['dither', 'Dither']] },
-		{ key: 'filter_size', label: 'Taille du filtre', kind: 'number', min: 0.5, max: 4, step: 0.05 },
-		{ key: 'tile_size', label: 'Taille des tuiles', kind: 'number', min: 0.2, max: 6, step: 0.05 },
-		{ key: 'gap', label: 'Épaisseur des joints', kind: 'number', min: 0, max: 0.6, step: 0.01 },
-		{ key: 'roundness', label: 'Arrondi des tuiles', kind: 'number', min: 0, max: 1, step: 0.01 },
-		{ key: 'bevel', label: 'Biseau des tuiles', kind: 'number', min: 0, max: 1, step: 0.01 },
-		{ key: 'rotation', label: 'Rotation de la grille', kind: 'number', min: -180, max: 180, step: 1, unit: '°' },
-		{ key: 'scatter', label: 'Dispersion par tuile', kind: 'number', min: 0, max: 1, step: 0.01 },
-		{ key: 'tilt', label: 'Inclinaison des tuiles', kind: 'number', min: 0, max: 2, step: 0.01 },
-		{ key: 'swirl', label: 'Tourbillon des couleurs', kind: 'number', min: 0, max: 5, step: 0.05 },
-		{ key: 'ripple', label: 'Ondulations', kind: 'number', min: 0, max: 3, step: 0.05 },
-		{ key: 'bands', label: 'Bandes de couleur', kind: 'number', min: 0.3, max: 3, step: 0.05 },
-		{ key: 'softness', label: 'Douceur de la lumière', kind: 'number', min: 0, max: 1, step: 0.01 },
-		{ key: 'intensity', label: 'Intensité des couleurs', kind: 'number', min: 0, max: 4, step: 0.05 },
-		{ key: 'saturation', label: 'Saturation', kind: 'number', min: 0, max: 1.5, step: 0.01 },
-		{ key: 'glitter', label: 'Scintillement (glitter)', kind: 'number', min: 0, max: 1, step: 0.01 },
-		{ key: 'sheen', label: 'Reflet (sheen)', kind: 'number', min: 0, max: 2, step: 0.05 },
-		{ key: 'grain', label: 'Grain', kind: 'number', min: 0, max: 1, step: 0.01 },
-		{ key: 'speed', label: 'Vitesse', kind: 'number', min: 0, max: 5, step: 0.05 },
-		{ key: 'variation', label: 'Variation du motif', kind: 'number', min: 0, max: 1000, step: 1 },
-		{ key: 'fade', label: 'Fondu des bords', kind: 'number', min: 0, max: 1, step: 0.01 },
-		{ key: 'opacity', label: 'Opacité de l’effet', kind: 'number', min: 0, max: 1, step: 0.01 },
-		{ key: 'fade_duration', label: 'Durée du fondu au survol', kind: 'number', min: 0, max: 3000, step: 10, unit: 'ms' },
-		{ key: 'dpr', label: 'Résolution maximale (DPR)', kind: 'number', min: 0.5, max: 2, step: 0.1 },
-		{ key: 'intro', label: 'Animation d’introduction des tuiles', kind: 'choice', options: [[true, 'Oui'], [false, 'Non']] },
-		{ key: 'mouse_interaction', label: 'Interaction souris', kind: 'choice', options: [[true, 'Oui'], [false, 'Non']] },
-		{ key: 'mouse_strength', label: 'Force de l’interaction souris', kind: 'number', min: 0, max: 3, step: 0.05 },
-		{ key: 'mouse_radius', label: 'Rayon de l’interaction souris', kind: 'number', min: 0.05, max: 1, step: 0.01 },
-		{ key: 'flip_on_click', label: 'Vague de retournement au clic', kind: 'choice', options: [[true, 'Oui'], [false, 'Non']] },
-		{ key: 'light_mode', label: 'Mode clair', kind: 'choice', options: [[true, 'Oui'], [false, 'Non']] },
-		{ key: 'paused', label: 'Effet en pause', kind: 'choice', options: [[true, 'Oui'], [false, 'Non']] }
 	];
 
 	const seoFields = [
@@ -993,34 +904,6 @@
 		for (const type of Object.values(editor.site.theme.element_states || {})) {
 			replaceDynamic(type?.normal);
 		}
-		touch();
-	}
-
-	function applyHaloPreset(presetId) {
-		if (!editor.site.theme.image_halo) editor.site.theme.image_halo = {};
-		const halo = editor.site.theme.image_halo;
-		halo.preset = presetId;
-		const defaults = {
-			tile_size: 1,
-			gap: 0.08,
-			roundness: 0.15,
-			bevel: 0.35,
-			rotation: 0,
-			scatter: 0.3,
-			tilt: 0.35,
-			swirl: 1,
-			ripple: 0.6,
-			bands: 1.3,
-			softness: 0.5,
-			intensity: 1.25,
-			saturation: 0.1,
-			glitter: 0.85,
-			sheen: 0.8,
-			speed: 0.5,
-			spectrum: 'full',
-			metal_color: resolveColorValue(editor.site.theme, 'palette:halo-metal', '#e8ebf1')
-		};
-		Object.assign(halo, defaults, HALO_PRESET_DEFAULTS[presetId] || {});
 		touch();
 	}
 
@@ -1307,8 +1190,7 @@
 				{#if tab === 'themes'}
 					<div class="ps-theme-save">
 						<p class="ps-settings-note">
-							Enregistrez tous les réglages actuels (largeurs, couleurs, typographies, boutons, objets,
-							Rolly…) comme thème réutilisable.
+							Enregistrez tous les réglages actuels (largeurs, couleurs, typographies, boutons, Rolly…) comme thème réutilisable.
 						</p>
 						<div class="ps-theme-save-row">
 							<input
@@ -1724,15 +1606,12 @@
 							{@render renderFields(buttonHoverFields)}
 						{/if}
 						{@render renderFields(buttonTransitionFields)}
-						{@render renderFields(formFields)}
-					{:else if themeSection === 'objects'}
-						{@render renderFields(objectFields)}
-					{:else if themeSection === 'rolly'}
+						{@render renderFields(formFields)}					{:else if themeSection === 'rolly'}
 						{@render renderFields(rollyFields)}
 					{/if}
 				{:else if tab === 'animations'}
 					<div class="ps-settings-subtabs">
-						{#each [['elements', 'Survol'], ['dynamics', 'Dynamiques'], ['page', 'Entrée de page'], ['logo', 'Logo'], ['halo', 'Images']] as [id, label]}
+						{#each [['elements', 'Survol'], ['dynamics', 'Dynamiques'], ['page', 'Entrée de page'], ['logo', 'Logo']] as [id, label]}
 							<button
 								type="button"
 								class="ps-settings-subtab"
@@ -1913,9 +1792,8 @@
 					{:else if animSection === 'page'}
 						<p class="ps-settings-note">
 							Séquence d'entrée complète : l'en-tête apparaît lentement élément par élément, puis le contenu
-							de la page se dévoile dans l'ordre, puis les objets mosaïques du fond arrivent presque
-							simultanément avec le contenu. Désactivée automatiquement si « réduire les animations » est
-							actif sur l'appareil.
+							de la page se dévoile dans l'ordre. Désactivée automatiquement si « réduire les animations »
+							est actif sur l'appareil.
 						</p>
 						<button type="button" class="ps-btn ps-btn-primary ps-preview-btn" onclick={previewPageEntry}>
 							Rejouer l'aperçu de l'animation d'entrée
@@ -1929,21 +1807,6 @@
 							motion ou fluide). Le lancement automatique peut être régulier ou irrégulier.
 						</p>
 						{@render renderSectionFields('logo_animation', logoAnim, logoAnimationFields)}
-					{:else if animSection === 'halo'}
-						<p class="ps-settings-note">
-							Effet <strong>Halo Mosaic</strong> (svelte-bits HoloMosaic) : un canvas WebGL de tuiles
-							holographiques apparaît au survol des images, avec le mode de fusion choisi. Tous les
-							paramètres du shader sont réglables ci-dessous. En mode édition, l'effet est désactivé.
-						</p>
-						<ChoiceSlider
-							label="Préréglage de l'effet"
-							value={imageHalo.preset || 'chrome'}
-							options={HALO_PRESET_OPTIONS}
-							compact
-							help="Choisir un préréglage applique ses réglages recommandés ; vous pouvez ensuite ajuster chaque paramètre."
-							oninput={(value) => applyHaloPreset(value)}
-						/>
-						{@render renderSectionFields('image_halo', imageHalo, haloFields)}
 					{/if}
 				{:else if tab === 'seo'}
 					<div class="ps-section-stack">

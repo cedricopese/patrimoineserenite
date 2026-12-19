@@ -61,30 +61,8 @@ function cleanEnum(value, allowed, fallback) {
 	return allowed.includes(value) ? value : fallback;
 }
 
-const BLEND_MODES = [
-	'normal',
-	'multiply',
-	'screen',
-	'overlay',
-	'darken',
-	'lighten',
-	'color-dodge',
-	'color-burn',
-	'hard-light',
-	'soft-light',
-	'difference',
-	'exclusion',
-	'hue',
-	'saturation',
-	'color',
-	'luminosity'
-];
-
 const DYNAMIC_EASINGS = ['fluid', 'soft', 'natural', 'linear', 'stop3', 'stop6', 'stop12'];
 const HARMONY_MODES = ['analogous', 'complementary', 'split', 'triadic', 'tetradic', 'square'];
-const HALO_PRESETS = ['chrome', 'prism', 'gold', 'opal', 'glacier', 'shatter'];
-const HALO_SPECTRUMS = ['full', 'warm', 'cool', 'pearl'];
-const HALO_FILTERS = ['none', 'ascii', 'dither'];
 const ELEMENT_TYPES = ['menu', 'heading', 'paragraph', 'link'];
 const TONES = ['white', 'cream', 'blue', 'grey'];
 const ALIGNS = ['center', 'left'];
@@ -160,12 +138,6 @@ const THEME_NUMBER_KEYS = {
 	button_border_width: [0, 20],
 	button_transition: [0, 2000],
 	image_radius: [0, 300],
-	objects_opacity: [0, 1],
-	objects_scale: [0.1, 3],
-	parallax_speed_1: [0, 0.95],
-	parallax_speed_2: [0, 0.95],
-	parallax_speed_3: [0, 0.95],
-	parallax_speed_4: [0, 0.95],
 	rolly_ease: [0.02, 0.6],
 	rolly_mouse_multiplier: [0.2, 4],
 	rolly_touch_multiplier: [0.2, 4],
@@ -310,10 +282,8 @@ function sanitizeTheme(input) {
 		theme.page_animation = {
 			enabled: cleanBool(pa.enabled, true),
 			dynamic: dynamicIds.includes(dynamic) ? dynamic : dynamicIds[0] || 'fluid',
-			header_duration: Math.round(cleanNumber(pa.header_duration, 100, 4000, 900)),
-			header_stagger: Math.round(cleanNumber(pa.header_stagger, 0, 1000, 140)),
-			background_delay: Math.round(cleanNumber(pa.background_delay, 0, 2000, 180)),
-			background_stagger: Math.round(cleanNumber(pa.background_stagger, 0, 1000, 90))
+			header_duration: Math.round(cleanNumber(pa.header_duration, 100, 4000, 760)),
+			header_stagger: Math.round(cleanNumber(pa.header_stagger, 0, 1000, 105))
 		};
 	}
 
@@ -333,49 +303,6 @@ function sanitizeTheme(input) {
 			auto_interval: cleanNumber(la.auto_interval, 1, 300, 8),
 			auto_interval_min: cleanNumber(la.auto_interval_min, 1, 300, 4),
 			auto_interval_max: cleanNumber(la.auto_interval_max, 1, 300, 12)
-		};
-	}
-
-	if (input.image_halo && typeof input.image_halo === 'object') {
-		const h = input.image_halo;
-		theme.image_halo = {
-			enabled: cleanBool(h.enabled, false),
-			blend_mode: cleanEnum(h.blend_mode, BLEND_MODES, 'overlay'),
-			preset: cleanEnum(h.preset, HALO_PRESETS, 'gold'),
-			color: cleanColor(h.color, 'palette:primary') || 'palette:primary',
-			metal_color: cleanColor(h.metal_color, 'palette:accent') || 'palette:accent',
-			spectrum: cleanEnum(h.spectrum, HALO_SPECTRUMS, 'warm'),
-			tile_size: cleanNumber(h.tile_size, 0.2, 6, 1.25),
-			gap: cleanNumber(h.gap, 0, 0.6, 0.08),
-			roundness: cleanNumber(h.roundness, 0, 1, 0.15),
-			bevel: cleanNumber(h.bevel, 0, 1, 0.35),
-			rotation: cleanNumber(h.rotation, -180, 180, 0),
-			scatter: cleanNumber(h.scatter, 0, 1, 0.15),
-			tilt: cleanNumber(h.tilt, 0, 2, 0.2),
-			swirl: cleanNumber(h.swirl, 0, 5, 0.9),
-			ripple: cleanNumber(h.ripple, 0, 3, 0.5),
-			bands: cleanNumber(h.bands, 0.3, 3, 1.2),
-			softness: cleanNumber(h.softness, 0, 1, 0.5),
-			intensity: cleanNumber(h.intensity, 0, 4, 1.1),
-			saturation: cleanNumber(h.saturation, 0, 1.5, 0.6),
-			glitter: cleanNumber(h.glitter, 0, 1, 0.5),
-			sheen: cleanNumber(h.sheen, 0, 2, 0.7),
-			grain: cleanNumber(h.grain, 0, 1, 0.06),
-			speed: cleanNumber(h.speed, 0, 5, 0.45),
-			variation: cleanNumber(h.variation, 0, 1000, 0),
-			filter: cleanEnum(h.filter, HALO_FILTERS, 'none'),
-			filter_size: cleanNumber(h.filter_size, 0.5, 4, 1),
-			fade: cleanNumber(h.fade, 0, 1, 0),
-			opacity: cleanNumber(h.opacity, 0, 1, 0.85),
-			intro: cleanBool(h.intro, true),
-			mouse_interaction: cleanBool(h.mouse_interaction, true),
-			mouse_strength: cleanNumber(h.mouse_strength, 0, 3, 1),
-			mouse_radius: cleanNumber(h.mouse_radius, 0.05, 1, 0.25),
-			flip_on_click: cleanBool(h.flip_on_click, true),
-			light_mode: cleanBool(h.light_mode, false),
-			paused: cleanBool(h.paused, false),
-			dpr: cleanNumber(h.dpr, 0.5, 2, 1.5),
-			fade_duration: Math.round(cleanNumber(h.fade_duration, 0, 3000, 350))
 		};
 	}
 

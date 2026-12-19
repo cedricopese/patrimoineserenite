@@ -129,8 +129,6 @@ const ALL_THEME_VARS = [
 	'--ps-menu-align-mobile',
 	'--ps-menu-text-align-mobile',
 	'--ps-logo-weight',
-	'--ps-objects-opacity',
-	'--ps-objects-scale',
 	'--ps-font-display',
 	'--ps-font-body',
 	'--ps-font-accent',
@@ -259,38 +257,21 @@ function numberOr(value, fallback) {
 	return Number.isFinite(num) ? num : fallback;
 }
 
-/**
- * Calcule le planning complet de l'animation d'entrée de page :
- * header (lent, séquentiel) → contenu (séquentiel) → objets de fond.
- */
-export function computePageEntrySchedule(theme = {}, { navigation = false } = {}) {
+/** Planning de l'animation d'entrée : header séquentiel puis contenu séquentiel (rejoué à chaque navigation). */
+export function computePageEntrySchedule(theme = {}) {
 	const pa = theme.page_animation || {};
 	if (pa.enabled === false) return null;
 	const dynamic = resolveDynamic(theme, pa.dynamic);
-	const headerDuration = Math.max(0.05, numberOr(pa.header_duration, 900) / 1000);
-	const headerStagger = Math.max(0, numberOr(pa.header_stagger, 140) / 1000);
+	const headerDuration = Math.max(0.05, numberOr(pa.header_duration, 760) / 1000);
+	const headerStagger = Math.max(0, numberOr(pa.header_stagger, 105) / 1000);
 	let headerCount = 0;
 	if (typeof document !== 'undefined') {
 		headerCount = document.querySelectorAll(HEADER_INTRO_SCOPED_SELECTOR).length;
 	}
-	if (!headerCount) headerCount = 8;
-	// Séquence complète (première visite comme navigation interne) :
-	// header séquentiel plus lent, puis contenu séquentiel, puis objets de fond
-	// avec un léger décalage configurable.
+	if (!headerCount) headerCount = 7;
 	const contentDelay =
 		headerDuration + Math.max(0, headerCount - 1) * headerStagger + dynamic.delay / 1000;
-	const backgroundDelay = contentDelay + Math.max(0, numberOr(pa.background_delay, 180) / 1000);
-	const backgroundStagger = Math.max(0, numberOr(pa.background_stagger, 90) / 1000);
-	return {
-		dynamic,
-		headerDuration,
-		headerStagger,
-		headerCount,
-		contentDelay,
-		backgroundDelay,
-		backgroundStagger,
-		navigation
-	};
+	return { dynamic, headerDuration, headerStagger, headerCount, contentDelay };
 }
 
 export function buildThemeVars(theme = {}) {
@@ -474,10 +455,6 @@ export function buildThemeVars(theme = {}) {
 	const galleryGap = Number(theme.gallery_gap);
 	if (Number.isFinite(galleryGap) && galleryGap > 0) set('--ps-gallery-gap', `${galleryGap}px`);
 
-	const opacity = Number(theme.objects_opacity);
-	if (Number.isFinite(opacity)) set('--ps-objects-opacity', Math.max(0, Math.min(1, opacity)));
-	const scale = Number(theme.objects_scale);
-	if (Number.isFinite(scale) && scale > 0) set('--ps-objects-scale', Math.max(0.1, Math.min(3, scale)));
 	const scrollbarWidth = Number(theme.scrollbar_width);
 	if (Number.isFinite(scrollbarWidth) && scrollbarWidth > 0) set('--ps-scrollbar-width', `${scrollbarWidth}px`);
 

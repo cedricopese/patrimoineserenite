@@ -3,7 +3,6 @@
 	import { browser } from '$app/environment';
 	import Header from '$lib/components/site/Header.svelte';
 	import Footer from '$lib/components/site/Footer.svelte';
-	import BackgroundObjects from '$lib/components/site/BackgroundObjects.svelte';
 	import EditorLayer from '$lib/components/site/EditorLayer.svelte';
 	import { rollyScene } from '$lib/actions/rolly.js';
 	import { refreshRolly, resetRollyScroll, updateRollySettings } from '$lib/scroll/rolly-store.js';
@@ -142,7 +141,7 @@
 
 	// Rejouer la séquence d'entrée complète lors des navigations internes :
 	// on masque les cibles avant que la nouvelle page ne soit peinte, puis
-	// PageView/Header/BackgroundObjects appliquent leurs états initiaux GSAP.
+	// PageView et Header appliquent leurs états initiaux GSAP.
 	beforeNavigate(({ to, willUnload }) => {
 		if (!browser || willUnload || !to) return;
 		if (editor.active) return;
@@ -187,8 +186,6 @@
 		<link rel="stylesheet" href={url} data-ps-font={url} />
 	{/each}
 </svelte:head>
-
-<BackgroundObjects theme={data.site?.theme || {}} />
 
 <div class="site-shell" use:rollyScene={rollyParams}>
 	<div class="ps-site" data-rolly-scene>
